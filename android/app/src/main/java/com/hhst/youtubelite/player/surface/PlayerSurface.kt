@@ -72,6 +72,7 @@ import com.hhst.youtubelite.player.GestureUi
 import com.hhst.youtubelite.player.PlayerUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 private const val CONTROLS_AUTO_HIDE_MS = 3_000L
 private const val HINT_AUTO_HIDE_MS = 1_200L
@@ -105,6 +106,48 @@ fun PlayerSurface(
     var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
     var dialog by remember { mutableStateOf<PlayerDialog?>(null) }
     var menu by remember { mutableStateOf<PlayerAnchorMenu?>(null) }
+    // mod.63: snapshot (16), subtitle timing (17), frame step (21),
+    // ambient glow (22) and button layout (43) preferences, kept live.
+    val extrasPrefs = com.hhst.youtubelite.player.additions.rememberPlayerExtrasPrefs()
+    // The live video view, for PixelCopy snapshot/ambient sampling.
+    var videoSurface by remember { mutableStateOf<SurfaceView?>(null) }
+    val extrasScope = androidx.compose.runtime.rememberCoroutineScope()
+    val extrasContext = LocalContext.current
+    val snapshotSavedGallery = stringResource(R.string.player_snapshot_saved_gallery)
+    val snapshotSavedApp = stringResource(R.string.player_snapshot_saved_app)
+    val snapshotFailed = stringResource(R.string.player_snapshot_failed)
+    val takeSnapshot: () -> Unit = {
+        val surface = videoSurface
+        if (surface == null || state.casting || !state.hasRenderedVideoFrame) {
+            callbacks.onHint(snapshotFailed)
+        } else {
+            extrasScope.launch {
+                val saved = com.hhst.youtubelite.player.additions.saveFrameSnapshot(
+                    extrasContext, surface, extrasPrefs.snapshotLocation,
+                )
+                callbacks.onHint(
+                    when {
+                        !saved -> snapshotFailed
+                        extrasPrefs.snapshotLocation ==
+                            com.hhst.youtubelite.player.additions.SnapshotSave.APP_FILES ->
+                            snapshotSavedApp
+                        else -> snapshotSavedGallery
+                    },
+                )
+            }
+        }
+    }
+    // mod.63 suggestion 22: ambient glow colour, sampled only while
+    // the feature is on and the video is actually playing here.
+    val ambientColor = com.hhst.youtubelite.player.additions.rememberAmbientColor(
+        surface = videoSurface,
+        active = extrasPrefs.ambientEnabled && state.isPlaying && !state.casting &&
+            !state.mini && !pip && state.hasRenderedVideoFrame,
+    )
+    // mod.63 suggestion 21: rapid frame taps chain from the last
+    // target, not from the 4 Hz position tick.
+    var lastFrameTargetMs by remember { mutableStateOf<Long?>(null) }
+    var lastFrameTapAt by remember { mutableStateOf(0L) }
     val miniTransition = LocalMiniTransitionActive.current
     val miniChromeAlpha = LocalMiniChromeAlpha.current
     state.castFailure?.let { report -> CastFailureDialog(report, callbacks::onCastFailureDismiss) }
@@ -309,8 +352,12 @@ fun PlayerSurface(
                     val context = LocalContext.current
                     val surface = remember { SurfaceView(context) }
                     DisposableEffect(surface) {
+                        videoSurface = surface
                         onAttachSurface(surface)
-                        onDispose { onDetachSurface(surface) }
+                        onDispose {
+                            if (videoSurface === surface) videoSurface = null
+                            onDetachSurface(surface)
+                        }
                     }
                     AndroidView(
                         factory = { ctx ->
@@ -349,6 +396,12 @@ fun PlayerSurface(
                 transitionFrame?.let { frame -> PlayerTransitionFrame(frame, state.resizeMode) }
             }
         }
+        // mod.63 suggestion 22: ambient glow over the picture, under
+        // the chrome and subtitles. Colour 0 (feature off) draws nothing.
+        com.hhst.youtubelite.player.additions.AmbientGlowOverlay(
+            colorArgb = ambientColor,
+            strength = extrasPrefs.ambientStrength,
+        )
         if (state.casting && !pip) {
             Box(Modifier.fillMaxSize().background(Color.Black))
         }
@@ -436,6 +489,30 @@ fun PlayerSurface(
                                 callbacks = callbacks,
                                 showAuthor = showChromeAuthor,
                                 sizing = chromeSizing,
+                                // mod.63 suggestion 43: Ahmad's order; More
+                                // always stays (it is where hidden buttons
+                                // live), snapshot only while its toggle is on.
+                                buttons = run {
+                                    val chosen = if (extrasPrefs.buttonLayoutEnabled) {
+                                        com.hhst.youtubelite.player.additions.PlayerButtonLayout
+                                            .visibleIds(extrasPrefs.buttonLayout)
+                                    } else {
+                                        listOf(
+                                            com.hhst.youtubelite.player.additions.PlayerButtonId.SUBTITLES,
+                                            com.hhst.youtubelite.player.additions.PlayerButtonId.MORE,
+                                        )
+                                    }
+                                    val filtered = chosen.filter {
+                                        it != com.hhst.youtubelite.player.additions.PlayerButtonId.SNAPSHOT ||
+                                            extrasPrefs.snapshotEnabled
+                                    }
+                                    if (com.hhst.youtubelite.player.additions.PlayerButtonId.MORE in filtered) {
+                                        filtered
+                                    } else {
+                                        filtered + com.hhst.youtubelite.player.additions.PlayerButtonId.MORE
+                                    }
+                                },
+                                onSnapshot = takeSnapshot,
                                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeightPx = it.height },
                             )
                             BottomBar(
@@ -483,6 +560,26 @@ fun PlayerSurface(
                             iconSize = chromeSizing.iconDp,
                             skipSizeDp = minOf(chromeSizing.skipDp, centerHeightDp.coerceAtLeast(48f).toInt()),
                             gapDp = chromeSizing.centerGapDp,
+                            // mod.63 suggestion 21: frame step while paused.
+                            showFrameStep = extrasPrefs.frameStepEnabled && state.prepared &&
+                                !state.isPlaying && !state.loading && !state.isLive,
+                            onFrameStep = { direction ->
+                                val now = android.os.SystemClock.uptimeMillis()
+                                val base = if (now - lastFrameTapAt < 800L) {
+                                    lastFrameTargetMs ?: positionState.value
+                                } else {
+                                    positionState.value
+                                }
+                                val target = com.hhst.youtubelite.player.additions.FrameStep.target(
+                                    base, direction, state.videoFps, state.durationMs,
+                                )
+                                lastFrameTargetMs = target
+                                lastFrameTapAt = now
+                                callbacks.onSeek(target)
+                                callbacks.onHint(
+                                    com.hhst.youtubelite.player.additions.FrameStep.formatTimeMs(target),
+                                )
+                            },
                         )
                     }
 
@@ -612,6 +709,7 @@ fun PlayerSurface(
             onOpenDialog = { dialog = it },
             onNavigate = { sheet = it },
             onOpenQueue = { sheet = PlayerSheet.Queue },
+            onSnapshot = takeSnapshot,
         )
         PlayerDialogHost(
             dialog = dialog,

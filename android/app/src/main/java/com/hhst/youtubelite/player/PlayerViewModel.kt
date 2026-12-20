@@ -139,6 +139,10 @@ data class PlayerUiState(
     val castDevices: List<CastDevice> = emptyList(),
     val castFailure: com.hhst.youtubelite.cast.CastFailureReport? = null,
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    /** mod.63 suggestion 17: subtitle timing offset for this video (ms, + = later). */
+    val subtitleOffsetMs: Long = 0L,
+    /** mod.63 suggestion 21: stream frame rate for frame stepping; 0 = unknown. */
+    val videoFps: Float = 0f,
 )
 
 /**
@@ -465,6 +469,8 @@ class PlayerViewModel(
                 sponsorChip = s.sponsorChip,
                 sponsorChipHighlight = s.sponsorChipHighlight,
                 discontinuityEpoch = s.discontinuityEpoch,
+                subtitleOffsetMs = s.subtitleOffsetMs,
+                videoFps = s.videoFormat?.frameRate?.takeIf { it > 0 } ?: it.videoFps,
             )
         }
         maybeSyncQueue(s)
@@ -949,6 +955,17 @@ class PlayerViewModel(
         if (snapped == _uiState.value.subtitleStyle) return
         _uiState.update { it.copy(subtitleStyle = snapped) }
         cache.put(KEY_SUBTITLE_STYLE, snapped.encode(), PREF_TTL_MS)
+    }
+
+    /** mod.63 suggestion 17: subtitle timing shift, saved per video by the engine. */
+    override fun onSubtitleOffset(deltaMs: Long) {
+        haptics?.perform(HapticsController.Event.SELECTION)
+        engine.shiftSubtitleOffset(deltaMs)
+    }
+
+    override fun onSubtitleOffsetReset() {
+        haptics?.perform(HapticsController.Event.SELECTION)
+        engine.resetSubtitleOffset()
     }
 
     fun startPlaylist(items: List<QueueItem>, shuffle: Boolean = false, startId: String? = null) {

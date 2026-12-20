@@ -230,4 +230,7 @@ internal fun ModAdditionsPlayerTab(preferences: Map<String, Boolean>, onToggle: 
     SettingsToggle(stringResource(R.string.settings_history_search),
         stringResource(R.string.settings_history_search_summary),
         com.hhst.youtubelite.extension.PreferenceKeys.HISTORY_SEARCH_ENABLED, preferences, onToggle)
+    // mod.63 second approved batch: snapshot, subtitle timing, frame
+    // step, ambient glow, button layout.
+    Mod63PlayerExtras(preferences, onToggle)
 }

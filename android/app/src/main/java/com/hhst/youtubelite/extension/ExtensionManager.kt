@@ -667,6 +667,43 @@ class ExtensionManager(private val store: PrefStore) {
     fun setAppOpenAutoDownloadNetwork(mode: Int) =
         setLongPref(PreferenceKeys.APP_OPEN_AUTODOWNLOAD_NETWORK, mode, 0..2)
 
+    // --- mod.63 second approved batch (suggestions 16, 17, 21, 22, 43) ---
+    /** Suggestion 16 save place: 0 = gallery (default), 1 = app files only. */
+    fun playerSnapshotLocation(): Int =
+        longPref(PreferenceKeys.PLAYER_SNAPSHOT_LOCATION, 0L, 0..1)
+    fun setPlayerSnapshotLocation(location: Int) =
+        setLongPref(PreferenceKeys.PLAYER_SNAPSHOT_LOCATION, location, 0..1)
+    /** Suggestion 22 glow strength: 0 = soft, 1 = medium (default), 2 = strong. */
+    fun ambientGlowStrength(): Int =
+        longPref(PreferenceKeys.PLAYER_AMBIENT_GLOW_STRENGTH, 1L, 0..2)
+    fun setAmbientGlowStrength(strength: Int) =
+        setLongPref(PreferenceKeys.PLAYER_AMBIENT_GLOW_STRENGTH, strength, 0..2)
+    /** Suggestion 43 stored top-bar button layout; "" = the original layout. */
+    fun playerButtonLayout(): String =
+        store.getString(prefKey(PreferenceKeys.PLAYER_BUTTON_LAYOUT), "")
+    fun setPlayerButtonLayout(layout: String) {
+        val key = prefKey(PreferenceKeys.PLAYER_BUTTON_LAYOUT)
+        if (store.getString(key, "") == layout) return
+        store.putString(key, layout)
+        bumpVersion(); notifyChanged(PreferenceKeys.PLAYER_BUTTON_LAYOUT)
+    }
+    /**
+     * Suggestion 17 subtitle timing offset for one video, in ms
+     * (positive = subtitles later). Stored per video id, like the
+     * per-channel subscription window above; 0 = untouched sync.
+     */
+    fun subtitleOffsetMs(videoId: String): Long =
+        if (videoId.isBlank()) 0L
+        else store.getLong(prefKey("player_subtitle_offset_$videoId"), 0L)
+            .coerceIn(-5_000L, 5_000L)
+    fun setSubtitleOffsetMs(videoId: String, offsetMs: Long) {
+        if (videoId.isBlank()) return
+        store.putLong(
+            prefKey("player_subtitle_offset_$videoId"),
+            offsetMs.coerceIn(-5_000L, 5_000L),
+        )
+    }
+
     private fun seedDefaults() {
         migrateGestures()
         for ((key, value) in PreferenceKeys.DEFAULTS) {

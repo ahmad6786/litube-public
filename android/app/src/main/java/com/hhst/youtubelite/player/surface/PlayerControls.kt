@@ -169,6 +169,14 @@ fun TopBar(
     onSubtitleStyle: () -> Unit = {},
     showAuthor: Boolean = true,
     sizing: PlayerUi.ChromeSizing = PlayerUi.CompactChromeSizing,
+    // mod.63 suggestion 43: which top-bar buttons show, in order.
+    // Default is the original bar (subtitles, then More).
+    buttons: List<com.hhst.youtubelite.player.additions.PlayerButtonId> = listOf(
+        com.hhst.youtubelite.player.additions.PlayerButtonId.SUBTITLES,
+        com.hhst.youtubelite.player.additions.PlayerButtonId.MORE,
+    ),
+    // mod.63 suggestion 16: save a clean picture of the current frame.
+    onSnapshot: () -> Unit = {},
 ) {
     Row(
         modifier = modifier.fillMaxWidth().testTag("player-topbar")
@@ -209,42 +217,57 @@ fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            Box {
-                PlayerIconButton(
-                    icon = if (state.subtitleEnabled) {
-                        R.drawable.ic_subtitles_on
-                    } else {
-                        R.drawable.ic_subtitles_off
-                    },
-                    contentDescription = stringResource(R.string.subtitles),
-                    onClick = onSubtitle,
-                    modifier = Modifier.width(40.dp),
-                    iconSize = sizing.iconDp,
-                    onLongClick = onSubtitleStyle,
-                    tint = if (state.subtitleEnabled) PlayerUi.YtRed else PlayerUi.Icon,
-                )
-                if (menu == PlayerAnchorMenu.Subtitles && callbacks != null) {
-                    PlayerAnchorDropdown(
-                        menu,
-                        state,
-                        positionState,
-                        callbacks,
-                        onDismissMenu,
-                        onSubtitleStyle = {
-                            onDismissMenu()
-                            onSubtitleStyle()
-                        },
-                    )
+            // mod.63 suggestion 43: buttons in Ahmad's chosen order;
+            // hidden ones stay reachable from the More sheet.
+            for (button in buttons) {
+                when (button) {
+                    com.hhst.youtubelite.player.additions.PlayerButtonId.SUBTITLES -> Box {
+                        PlayerIconButton(
+                            icon = if (state.subtitleEnabled) {
+                                R.drawable.ic_subtitles_on
+                            } else {
+                                R.drawable.ic_subtitles_off
+                            },
+                            contentDescription = stringResource(R.string.subtitles),
+                            onClick = onSubtitle,
+                            modifier = Modifier.width(40.dp),
+                            iconSize = sizing.iconDp,
+                            onLongClick = onSubtitleStyle,
+                            tint = if (state.subtitleEnabled) PlayerUi.YtRed else PlayerUi.Icon,
+                        )
+                        if (menu == PlayerAnchorMenu.Subtitles && callbacks != null) {
+                            PlayerAnchorDropdown(
+                                menu,
+                                state,
+                                positionState,
+                                callbacks,
+                                onDismissMenu,
+                                onSubtitleStyle = {
+                                    onDismissMenu()
+                                    onSubtitleStyle()
+                                },
+                            )
+                        }
+                    }
+                    com.hhst.youtubelite.player.additions.PlayerButtonId.SNAPSHOT -> Box {
+                        PlayerIconButton(
+                            icon = R.drawable.ic_snapshot,
+                            contentDescription = stringResource(R.string.player_snapshot),
+                            onClick = onSnapshot,
+                            modifier = Modifier.width(40.dp),
+                            iconSize = sizing.iconDp,
+                        )
+                    }
+                    com.hhst.youtubelite.player.additions.PlayerButtonId.MORE -> Box {
+                        PlayerIconButton(
+                            icon = R.drawable.ic_settings,
+                            contentDescription = stringResource(R.string.more_options),
+                            onClick = onMore,
+                            modifier = Modifier.width(40.dp),
+                            iconSize = (sizing.iconDp * 5 / 6).coerceAtLeast(20),
+                        )
+                    }
                 }
-            }
-            Box {
-                PlayerIconButton(
-                    icon = R.drawable.ic_settings,
-                    contentDescription = stringResource(R.string.more_options),
-                    onClick = onMore,
-                    modifier = Modifier.width(40.dp),
-                    iconSize = (sizing.iconDp * 5 / 6).coerceAtLeast(20),
-                )
             }
         }
     }
@@ -261,6 +284,10 @@ fun CenterControls(
     iconSize: Int = PlayerUi.CHROME_ICON_DP,
     skipSizeDp: Int = 48,
     gapDp: Int = 12,
+    // mod.63 suggestion 21: frame-by-frame buttons, shown only while
+    // paused (the caller decides); direction is -1 back / +1 forward.
+    showFrameStep: Boolean = false,
+    onFrameStep: (Int) -> Unit = {},
 ) {
     if (state.notice != null) return
     val action = PlayerUi.playPauseAction(state)
@@ -269,6 +296,20 @@ fun CenterControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
+        if (showFrameStep) {
+            PlayerIconButton(
+                icon = R.drawable.ic_previous,
+                contentDescription = stringResource(R.string.player_frame_back),
+                onClick = { onFrameStep(-1) },
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .size(skipSizeDp.dp)
+                    .clip(CircleShape)
+                    .background(PlayerUi.GlassBg)
+                    .border(1.dp, PlayerUi.GlassStroke, CircleShape),
+                iconSize = iconSize,
+            )
+        }
         PlayerIconButton(
             icon = R.drawable.ic_player_previous,
             contentDescription = stringResource(R.string.action_previous),
@@ -318,6 +359,20 @@ fun CenterControls(
                 .border(1.dp, PlayerUi.GlassStroke, CircleShape),
             iconSize = iconSize,
         )
+        if (showFrameStep) {
+            PlayerIconButton(
+                icon = R.drawable.ic_next,
+                contentDescription = stringResource(R.string.player_frame_forward),
+                onClick = { onFrameStep(1) },
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(skipSizeDp.dp)
+                    .clip(CircleShape)
+                    .background(PlayerUi.GlassBg)
+                    .border(1.dp, PlayerUi.GlassStroke, CircleShape),
+                iconSize = iconSize,
+            )
+        }
     }
 }
 

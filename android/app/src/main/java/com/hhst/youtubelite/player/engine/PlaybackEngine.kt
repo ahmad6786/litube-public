@@ -58,6 +58,9 @@ import com.hhst.youtubelite.extractor.OEmbedTitleFetcher
 import com.hhst.youtubelite.extractor.Stream
 import com.hhst.youtubelite.extractor.Subtitle
 import com.hhst.youtubelite.player.additions.LocalPlaybackRequest
+import com.hhst.youtubelite.player.additions.CueEntry
+import com.hhst.youtubelite.player.additions.CueHistory
+import com.hhst.youtubelite.player.additions.SubtitleOffset
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -152,6 +155,8 @@ data class PlaybackSnapshot(
     val audioTrackKey: String? = null,
     val sponsorSegments: List<SponsorBlockManager.Segment> = emptyList(),
     val subtitleCues: List<String> = emptyList(),
+    /** mod.63 suggestion 17: subtitle timing offset for this video (ms, + = later). */
+    val subtitleOffsetMs: Long = 0L,
     val error: String? = null,
     val notice: PlaybackNotice? = null,
     val failureReport: PlaybackFailureReport? = null,
@@ -213,6 +218,10 @@ interface PlaybackApi {
     fun setQuality(label: String?)
     /** False when [trackKey] has no parseable track; the caller keeps its UI state. */
     fun setSubtitle(trackKey: String?): Boolean
+    /** mod.63 suggestion 17: shift subtitle timing by [deltaMs]; persists per video. */
+    fun shiftSubtitleOffset(deltaMs: Long) {}
+    /** mod.63 suggestion 17: subtitle timing back to the original sync. */
+    fun resetSubtitleOffset() {}
     fun setAudioTrack(trackKey: String?)
     /** The audio menu opened: start the bounded catalog supplement when the current source looks incomplete. */
     fun onAudioMenuOpened() { }
@@ -332,6 +341,16 @@ class PlaybackEngine(
     @Volatile private var currentStream: Stream? = null
     /** Sidecar subtitle files of the downloaded file that is playing; empty while streaming. */
     @Volatile private var localSubtitles: List<Subtitle> = emptyList()
+    /**
+     * mod.63 suggestion 17: subtitle timing offset for the current
+     * video and every cue group seen for it, so the display can pick
+     * the group belonging to `position - offset`. Offset zero keeps
+     * the original cue path exactly as before.
+     */
+    private var subtitleOffsetMs = 0L
+    private var subtitleOffsetVideoId: String? = null
+    private var cueHistory: List<CueEntry> = emptyList()
+    private var cueHistoryVideoId: String? = null
     @Volatile private var currentMetadata: Metadata? = null
     private var playbackAttempt: PlaybackAttempt? = null
 
@@ -553,6 +572,24 @@ class PlaybackEngine(
             override fun onCues(cueGroup: CueGroup) {
                 val texts = cueGroup.cues.mapNotNull { it.text?.toString() }
                     .filter { it.isNotBlank() }
+                // mod.63 suggestion 17: remember every group with the
+                // position it belongs to. With an offset set, the
+                // ticker (publish) picks what to show from this
+                // history; with offset zero the original path below
+                // is untouched.
+                val videoId = _snapshot.value.videoId
+                if (videoId != cueHistoryVideoId) {
+                    cueHistoryVideoId = videoId
+                    cueHistory = emptyList()
+                }
+                val startMs = cueGroup.presentationTimeUs
+                    .takeIf { it >= 0 }?.div(1000)
+                    ?: player.currentPosition.coerceAtLeast(0L)
+                cueHistory = CueHistory.record(cueHistory, CueEntry(startMs, texts))
+                if (subtitleOffsetMs != 0L) {
+                    refreshOffsetCues(player.currentPosition.coerceAtLeast(0L))
+                    return
+                }
                 if (texts != _snapshot.value.subtitleCues) {
                     _snapshot.value = _snapshot.value.copy(subtitleCues = texts)
                 }
@@ -1636,6 +1673,9 @@ class PlaybackEngine(
             cache.put(KEY_SUBTITLE, trackKey, PREF_TTL_MS)
             _snapshot.value = _snapshot.value.copy(subtitleKey = trackKey)
         }
+        // mod.63: a different subtitle track means different cues; the
+        // offset history must not replay the old language's groups.
+        if (trackKey != previousKey) cueHistory = emptyList()
         val stream = currentStream
         val metadata = currentMetadata
         if (stream != null && metadata != null && (trackKey != null || previousKey != null)) {
@@ -1643,6 +1683,69 @@ class PlaybackEngine(
         }
         applySubtitle(trackKey)
         return true
+    }
+
+    /**
+     * mod.63 suggestion 17: load this video's saved subtitle offset
+     * when the video changes. Called from publish(), the one gate
+     * every position tick passes through.
+     */
+    private fun syncSubtitleOffsetForVideo(videoId: String?) {
+        if (videoId == subtitleOffsetVideoId) {
+            // Turning the feature off in Settings returns this video to
+            // its original sync at once (the saved value stays saved).
+            if (subtitleOffsetMs != 0L &&
+                !prefs.isEnabled(PreferenceKeys.PLAYER_SUBTITLE_OFFSET_ENABLED)
+            ) {
+                subtitleOffsetMs = 0L
+                _snapshot.value = _snapshot.value.copy(subtitleOffsetMs = 0L)
+                refreshOffsetCues(player.currentPosition.coerceAtLeast(0L))
+            }
+            return
+        }
+        subtitleOffsetVideoId = videoId
+        subtitleOffsetMs = if (videoId.isNullOrBlank() ||
+            !prefs.isEnabled(PreferenceKeys.PLAYER_SUBTITLE_OFFSET_ENABLED)
+        ) {
+            0L
+        } else {
+            SubtitleOffset.clamp(prefs.subtitleOffsetMs(videoId))
+        }
+        if (videoId != cueHistoryVideoId) {
+            cueHistoryVideoId = videoId
+            cueHistory = emptyList()
+        }
+        if (_snapshot.value.subtitleOffsetMs != subtitleOffsetMs) {
+            _snapshot.value = _snapshot.value.copy(subtitleOffsetMs = subtitleOffsetMs)
+        }
+    }
+
+    /** Show the cue group belonging to [positionMs] minus the offset. */
+    private fun refreshOffsetCues(positionMs: Long) {
+        val texts = CueHistory.displayed(cueHistory, positionMs, subtitleOffsetMs)
+        if (texts != _snapshot.value.subtitleCues) {
+            _snapshot.value = _snapshot.value.copy(subtitleCues = texts)
+        }
+    }
+
+    override fun shiftSubtitleOffset(deltaMs: Long) {
+        val videoId = _snapshot.value.videoId ?: return
+        if (!prefs.isEnabled(PreferenceKeys.PLAYER_SUBTITLE_OFFSET_ENABLED)) return
+        subtitleOffsetVideoId = videoId
+        subtitleOffsetMs = SubtitleOffset.stepped(subtitleOffsetMs, deltaMs)
+        prefs.setSubtitleOffsetMs(videoId, subtitleOffsetMs)
+        _snapshot.value = _snapshot.value.copy(subtitleOffsetMs = subtitleOffsetMs)
+        refreshOffsetCues(player.currentPosition.coerceAtLeast(0L))
+    }
+
+    override fun resetSubtitleOffset() {
+        val videoId = _snapshot.value.videoId ?: return
+        subtitleOffsetVideoId = videoId
+        subtitleOffsetMs = 0L
+        prefs.setSubtitleOffsetMs(videoId, 0L)
+        _snapshot.value = _snapshot.value.copy(subtitleOffsetMs = 0L)
+        // Back to the original sync: show the group for right now.
+        refreshOffsetCues(player.currentPosition.coerceAtLeast(0L))
     }
 
     private fun applySubtitle(trackKey: String?) {
@@ -2440,6 +2543,13 @@ class PlaybackEngine(
         // route through this single gate.
         if (!_snapshot.value.prepared) return
         val p = if (localDivergedFromReceiver()) player else activePlayer()
+        // mod.63 suggestion 17: per-video subtitle offset, applied on
+        // the same 250 ms tick as the time bar. Offset zero = the
+        // original cue path, nothing here runs.
+        syncSubtitleOffsetForVideo(_snapshot.value.videoId)
+        if (subtitleOffsetMs != 0L && p === player) {
+            refreshOffsetCues(player.currentPosition.coerceAtLeast(0L))
+        }
         val s = _snapshot.value
         _snapshot.value = s.copy(
             isPlaying = p.isPlaying,

@@ -151,6 +151,28 @@ object PreferenceKeys {
     /** Search + sort inside watch history; boolean toggle, default on. */
     const val HISTORY_SEARCH_ENABLED = "history_search_enabled"
 
+    // --- mod.63 second approved batch (suggestions 16, 17, 21, 22, 43) ---
+    /** Suggestion 16: save a clean picture of the current frame; boolean
+     *  toggle, default on (the button starts in the More sheet, so the
+     *  player chrome itself does not change). */
+    const val PLAYER_SNAPSHOT_ENABLED = "player_snapshot_enabled"
+    /** Suggestion 16 save place; Long. 0 = gallery Pictures/LiTube (default), 1 = app files only. */
+    const val PLAYER_SNAPSHOT_LOCATION = "player_snapshot_location"
+    /** Suggestion 17: advance/delay subtitles to fix their sync; boolean toggle, default on. */
+    const val PLAYER_SUBTITLE_OFFSET_ENABLED = "player_subtitle_offset_enabled"
+    /** Suggestion 21: frame-by-frame stepping while paused; boolean toggle, default on. */
+    const val PLAYER_FRAME_STEP_ENABLED = "player_frame_step_enabled"
+    /** Suggestion 22: ambient glow around the player in the video's colours;
+     *  boolean toggle, default OFF until Ahmad turns it on. */
+    const val PLAYER_AMBIENT_GLOW_ENABLED = "player_ambient_glow_enabled"
+    /** Suggestion 22 glow strength; Long. 0 = soft, 1 = medium (default), 2 = strong. */
+    const val PLAYER_AMBIENT_GLOW_STRENGTH = "player_ambient_glow_strength"
+    /** Suggestion 43: hide/reorder the top-bar player buttons; boolean
+     *  toggle, default on (the stored layout starts as the original). */
+    const val PLAYER_BUTTON_LAYOUT_ENABLED = "player_button_layout_enabled"
+    /** Suggestion 43 stored layout string; see PlayerButtonLayout. */
+    const val PLAYER_BUTTON_LAYOUT = "player_button_layout"
+
     /** Legacy master switch; only used to seed [GESTURE_KEYS]. */
     const val ENABLE_PLAYER_GESTURES = "enable_player_gestures"
 
@@ -230,6 +252,11 @@ object PreferenceKeys {
         AMOLED_ENABLED to false,
         APP_OPEN_AUTODOWNLOAD_ENABLED to false,
         HISTORY_SEARCH_ENABLED to true,
+        PLAYER_SNAPSHOT_ENABLED to true,
+        PLAYER_SUBTITLE_OFFSET_ENABLED to true,
+        PLAYER_FRAME_STEP_ENABLED to true,
+        PLAYER_AMBIENT_GLOW_ENABLED to false,
+        PLAYER_BUTTON_LAYOUT_ENABLED to true,
         SUBS_PROGRESS_ENABLED to true,
         SUBS_UNWATCHED_COUNT_ENABLED to true,
         ENABLE_SHOW_LIKES to true,

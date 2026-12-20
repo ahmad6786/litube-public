@@ -59,6 +59,8 @@ sealed interface PlayerSheet {
     data object Chapters : PlayerSheet
     /** Searchable transcript (Atlas order #2 feature 10). */
     data object Transcript : PlayerSheet
+    /** mod.63 suggestion 17: advance/delay subtitles to fix sync. */
+    data object SubtitleTiming : PlayerSheet
 }
 
 sealed interface PlayerDialog {
@@ -98,9 +100,13 @@ fun PlayerSheetHost(
     onOpenDialog: (PlayerDialog) -> Unit,
     onNavigate: (PlayerSheet) -> Unit,
     onOpenQueue: (() -> Unit)? = null,
+    // mod.63 suggestion 16: the surface owns the video view, so the
+    // snapshot action is handed in from PlayerSurface.
+    onSnapshot: (() -> Unit)? = null,
 ) {
     if (sheet == null) return
     val context = LocalContext.current
+    val extrasPrefs = com.hhst.youtubelite.player.additions.rememberPlayerExtrasPrefs()
     val queueAdded = stringResource(R.string.queue_item_added)
     val jumpedTemplate = stringResource(R.string.jumped_to_segment)
     PlayerModalSheet(onDismiss = onDismiss, fullscreen = state.fullscreen && !state.mini) {
@@ -151,6 +157,38 @@ fun PlayerSheetHost(
                     }
                     onDismiss()
                 },
+                // mod.63 suggestion 16: clean frame picture.
+                onSnapshot = if (extrasPrefs.snapshotEnabled && onSnapshot != null) {
+                    ({ onDismiss(); onSnapshot() })
+                } else {
+                    null
+                },
+                // mod.63 suggestion 17: subtitle sync fixing.
+                onSubtitleTiming = if (extrasPrefs.subtitleOffsetEnabled) {
+                    ({ onNavigate(PlayerSheet.SubtitleTiming) })
+                } else {
+                    null
+                },
+                // mod.63 suggestion 43: if the subtitles button is
+                // hidden from the bar, captions stay reachable here.
+                onCaptions = if (extrasPrefs.buttonLayoutEnabled &&
+                    com.hhst.youtubelite.player.additions.PlayerButtonLayout
+                        .visibleIds(extrasPrefs.buttonLayout)
+                        .contains(com.hhst.youtubelite.player.additions.PlayerButtonId.SUBTITLES)
+                ) {
+                    null
+                } else if (extrasPrefs.buttonLayoutEnabled) {
+                    ({ onDismiss(); onOpenDialog(PlayerDialog.Captions) })
+                } else {
+                    null
+                },
+            )
+            PlayerSheet.SubtitleTiming -> SubtitleTimingSheet(
+                offsetMs = state.subtitleOffsetMs,
+                onShift = callbacks::onSubtitleOffset,
+                onReset = callbacks::onSubtitleOffsetReset,
+                onBack = { onNavigate(PlayerSheet.More) },
+                onDismiss = onDismiss,
             )
             PlayerSheet.SubtitleStyle -> SubtitleStyleEditor(
                 style = state.subtitleStyle,
@@ -351,6 +389,9 @@ private fun MoreSheet(
     onShare: () -> Unit,
     onQueueAdd: () -> Unit,
     onExternalPlayer: (() -> Unit)? = null,
+    onSnapshot: (() -> Unit)? = null,
+    onSubtitleTiming: (() -> Unit)? = null,
+    onCaptions: (() -> Unit)? = null,
 ) {
     Column(
         Modifier
@@ -360,8 +401,11 @@ private fun MoreSheet(
         onQuality?.let { MoreRow(R.drawable.ic_quality, stringResource(R.string.player_info_quality), it) }
         onSpeed?.let { MoreRow(R.drawable.ic_playback_speed, stringResource(R.string.info_playback_speed), it) }
         MoreRow(R.drawable.ic_track, stringResource(R.string.audio_track), onAudio)
+        onCaptions?.let { MoreRow(R.drawable.ic_subtitles_on, stringResource(R.string.subtitles), it) }
         MoreRow(R.drawable.ic_subtitles_on, stringResource(R.string.subtitle_style), onSubtitleStyle)
+        onSubtitleTiming?.let { MoreRow(R.drawable.ic_subtitles_on, stringResource(R.string.player_subtitle_timing), it) }
         onTranscript?.let { MoreRow(R.drawable.ic_subtitles_on, stringResource(R.string.transcript_title), it) }
+        onSnapshot?.let { MoreRow(R.drawable.ic_snapshot, stringResource(R.string.player_snapshot), it) }
         MoreRow(R.drawable.ic_resize, stringResource(R.string.resize_mode), onResize)
         MoreDivider()
         onQueue?.let { MoreRow(R.drawable.ic_queue, stringResource(R.string.queue), it) }
@@ -487,6 +531,102 @@ private fun MoreRow(icon: Int, label: String, onClick: () -> Unit) {
             lineHeight = 22.sp,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * mod.63 suggestion 17: advance/delay the subtitles in 250 ms steps
+ * until they match the speech. The value is saved for this video
+ * only, and reset returns to the original sync.
+ */
+@Composable
+private fun SubtitleTimingSheet(
+    offsetMs: Long,
+    onShift: (Long) -> Unit,
+    onReset: () -> Unit,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    BackHandler { onBack() }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp)
+            .testTag("player-subtitle-timing"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlayerIconButton(
+            icon = R.drawable.ic_arrow_back,
+            contentDescription = stringResource(R.string.a11y_back),
+            onClick = onBack,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("player-sheet-back"),
+        )
+        Text(
+            text = stringResource(R.string.player_subtitle_timing),
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+            fontSize = SettingsTokens.TitleSize.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        PlayerIconButton(
+            icon = R.drawable.ic_close,
+            contentDescription = stringResource(R.string.close),
+            onClick = onDismiss,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("player-sheet-close"),
+        )
+    }
+    Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+        Text(
+            text = stringResource(R.string.player_subtitle_timing_hint),
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.player_subtitle_earlier),
+                fontSize = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clickable(role = Role.Button) {
+                        onShift(-com.hhst.youtubelite.player.additions.SubtitleOffset.STEP_MS)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .testTag("player-subtitle-earlier"),
+            )
+            Text(
+                text = com.hhst.youtubelite.player.additions.SubtitleOffset.label(offsetMs),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("player-subtitle-offset-value"),
+            )
+            Text(
+                text = stringResource(R.string.player_subtitle_later),
+                fontSize = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clickable(role = Role.Button) {
+                        onShift(com.hhst.youtubelite.player.additions.SubtitleOffset.STEP_MS)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .testTag("player-subtitle-later"),
+            )
+        }
+        Text(
+            text = stringResource(R.string.player_subtitle_timing_reset),
+            fontSize = 16.sp,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .clickable(role = Role.Button, enabled = offsetMs != 0L) { onReset() }
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .testTag("player-subtitle-timing-reset"),
         )
     }
 }
