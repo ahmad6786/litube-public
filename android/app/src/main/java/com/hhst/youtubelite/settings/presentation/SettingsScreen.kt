@@ -292,6 +292,9 @@ private fun ModAdditionsSettings(preferences: Map<String, Boolean>, onToggle: (S
         5 -> ModAdditionsPlayerTab(preferences, onToggle)
         // mod.64 third batch: backup folder/preview, OPML, widget, shortcuts.
         6 -> Mod64BackupExtras(preferences, onToggle)
+        // mod.65 fourth (last) batch: swipe actions, app lock, start
+        // screen, manual Wi-Fi sync.
+        7 -> Mod65ControlExtras(preferences, onToggle)
     }
 }
 
@@ -309,7 +312,8 @@ private fun ModAdditionsTabBar(selectedTab: Int, onSelect: (Int) -> Unit) {
         R.string.settings_group_appearance,
         R.string.settings_group_downloads,
         R.string.settings_group_player,
-        R.string.settings_group_backup_extras)
+        R.string.settings_group_backup_extras,
+        R.string.settings_group_control_extras)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
         .padding(horizontal = 8.dp, vertical = 8.dp).testTag("mod-additions-tabs")) {
         labels.forEachIndexed { index, res ->

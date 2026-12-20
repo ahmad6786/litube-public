@@ -744,6 +744,53 @@ class ExtensionManager(private val store: PrefStore) {
         bumpVersion(); notifyChanged(PreferenceKeys.APP_SHORTCUTS_SELECTION)
     }
 
+    // --- mod.65 fourth (last) approved batch (suggestions 42, 46, 47, 50) ---
+    /** Suggestion 42 swipe actions: 0 none (default), 1 hide, 2 watched,
+     *  3 watch later, 4 download. See SwipeCardAction. */
+    fun cardSwipeRight(): Int = longPref(PreferenceKeys.CARD_SWIPE_RIGHT, 0L, 0..4)
+    fun setCardSwipeRight(action: Int) =
+        setLongPref(PreferenceKeys.CARD_SWIPE_RIGHT, action, 0..4)
+    fun cardSwipeLeft(): Int = longPref(PreferenceKeys.CARD_SWIPE_LEFT, 0L, 0..4)
+    fun setCardSwipeLeft(action: Int) =
+        setLongPref(PreferenceKeys.CARD_SWIPE_LEFT, action, 0..4)
+    /** Suggestion 46 re-lock idle index: 0 fresh open only (default),
+     *  1/2/3/4 = 1/5/15/30 minutes away. See AppLockLogic. */
+    fun appLockIdle(): Int = longPref(PreferenceKeys.APP_LOCK_IDLE, 0L, 0..4)
+    fun setAppLockIdle(mode: Int) =
+        setLongPref(PreferenceKeys.APP_LOCK_IDLE, mode, 0..4)
+    /** Suggestion 47 start screen: 0 Home (default), 1 Subscriptions,
+     *  2 Downloads, 3 Library, 4 last screen. See StartScreenLogic. */
+    fun startScreen(): Int = longPref(PreferenceKeys.START_SCREEN, 0L, 0..4)
+    fun setStartScreen(screen: Int) =
+        setLongPref(PreferenceKeys.START_SCREEN, screen, 0..4)
+    /** Suggestion 47: the last main screen used ("home", "subs",
+     *  "downloads", "library"); "" = none recorded yet. */
+    fun lastMainScreen(): String =
+        store.getString(prefKey("last_main_screen"), "")
+    fun setLastMainScreen(screen: String) {
+        val key = prefKey("last_main_screen")
+        if (store.getString(key, "") != screen) store.putString(key, screen)
+    }
+    /**
+     * Suggestion 46 lock secrets. Only salted PBKDF2 hashes are stored
+     * (see AppLockCrypto), never the PIN or the recovery code itself.
+     * These keys are deliberately NOT in PreferenceKeys.DEFAULTS, so a
+     * settings backup never carries them to another install.
+     */
+    fun appLockPinHash(): String = store.getString(prefKey("app_lock_pin_hash"), "")
+    fun appLockRecoveryHash(): String =
+        store.getString(prefKey("app_lock_recovery_hash"), "")
+    fun setAppLockHashes(pinHash: String, recoveryHash: String) {
+        store.putString(prefKey("app_lock_pin_hash"), pinHash)
+        store.putString(prefKey("app_lock_recovery_hash"), recoveryHash)
+        bumpVersion(); notifyChanged(PreferenceKeys.APP_LOCK_ENABLED)
+    }
+    fun clearAppLockHashes() {
+        store.putString(prefKey("app_lock_pin_hash"), "")
+        store.putString(prefKey("app_lock_recovery_hash"), "")
+        bumpVersion(); notifyChanged(PreferenceKeys.APP_LOCK_ENABLED)
+    }
+
     private fun seedDefaults() {
         migrateGestures()
         for ((key, value) in PreferenceKeys.DEFAULTS) {

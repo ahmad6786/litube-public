@@ -50,7 +50,7 @@ class SubscriptionsViewModel(
     private val savedState: SavedStateHandle,
     private val scenario: SubscriptionsScenario,
     private var signedIn: Boolean,
-    saveRepository: com.hhst.youtubelite.saves.domain.SaveRepository? = null,
+    private val saveRepository: com.hhst.youtubelite.saves.domain.SaveRepository? = null,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     // --- Subscriptions additions: all optional, null in fixtures/tests ---
     private val extensionManager: com.hhst.youtubelite.extension.ExtensionManager? = null,
@@ -954,6 +954,47 @@ class SubscriptionsViewModel(
                 blockerStore?.unblockChannel(action.channelId)
                 refreshAdditions()
                 notices.trySend(AppNotice.LocalizedMessage(R.string.subs_notice_channel_unblocked))
+            }
+            // --- mod.65 suggestion 42: swipe actions + immediate undo ---
+            is SubscriptionsAction.SwipeCard -> {
+                when (com.hhst.youtubelite.extension.SwipeCardAction.of(action.actionIndex)) {
+                    com.hhst.youtubelite.extension.SwipeCardAction.HIDE ->
+                        onAction(SubscriptionsAction.HideVideo(action.videoId))
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCHED ->
+                        onAction(SubscriptionsAction.ToggleWatched(action.videoId))
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCH_LATER ->
+                        onAction(SubscriptionsAction.SaveWatchLater(action.videoId))
+                    com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD ->
+                        navigation.trySend(SubscriptionsNavigationRequest.MenuAction(
+                            action.videoId,
+                            com.hhst.youtubelite.home.domain.FeedMenuAction.Download))
+                    com.hhst.youtubelite.extension.SwipeCardAction.NONE -> Unit
+                }
+            }
+            is SubscriptionsAction.UndoSwipe -> {
+                when (com.hhst.youtubelite.extension.SwipeCardAction.of(action.actionIndex)) {
+                    com.hhst.youtubelite.extension.SwipeCardAction.HIDE -> {
+                        hiddenVideosStore?.restore(action.videoId)
+                        refreshAdditions()
+                    }
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCHED ->
+                        onAction(SubscriptionsAction.ToggleWatched(action.videoId))
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCH_LATER -> {
+                        val repository = saveRepository
+                        if (repository != null) viewModelScope.launch {
+                            runCatching {
+                                val playlistId = if (
+                                    com.hhst.youtubelite.data.media.MediaSession.signedIn()
+                                ) "WL" else "local:watch-later"
+                                repository.setContaining(
+                                    playlistId, action.videoId, contains = false)
+                            }
+                        }
+                    }
+                    // Download only opened the download sheet; closing
+                    // it is the undo, so there is nothing to reverse.
+                    else -> Unit
+                }
             }
             is SubscriptionsAction.ToggleSection -> {
                 val manager = extensionManager ?: return

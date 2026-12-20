@@ -206,6 +206,37 @@ object PreferenceKeys {
     /** Suggestion 40 which shortcuts show; comma list, see AppShortcuts. */
     const val APP_SHORTCUTS_SELECTION = "app_shortcuts_selection"
 
+    // --- mod.65 fourth (last) approved batch (suggestions 42, 46, 47, 50) ---
+    /** Suggestion 42: swipe actions on video cards; boolean toggle,
+     *  default OFF so scrolling behaves exactly as before until Ahmad
+     *  turns it on and picks an action per direction. */
+    const val CARD_SWIPE_ENABLED = "card_swipe_enabled"
+    /** Suggestion 42 action for a swipe to the right; Long index into
+     *  SwipeCardAction. 0 = none (default), 1 = hide, 2 = watched,
+     *  3 = watch later, 4 = download. */
+    const val CARD_SWIPE_RIGHT = "card_swipe_right"
+    /** Suggestion 42 action for a swipe to the left; same index. */
+    const val CARD_SWIPE_LEFT = "card_swipe_left"
+    /** Suggestion 46: app lock with a PIN; boolean toggle, default OFF.
+     *  Turning it on requires setting a PIN first (only a salted hash
+     *  is stored, never the PIN itself). */
+    const val APP_LOCK_ENABLED = "app_lock_enabled"
+    /** Suggestion 46: also allow the phone's own lock (fingerprint /
+     *  face / device PIN) as an alternative; boolean, default on. */
+    const val APP_LOCK_BIOMETRIC = "app_lock_biometric"
+    /** Suggestion 46 re-lock after leaving the app; Long index.
+     *  0 = only on a fresh open (default), 1 = 1 minute away,
+     *  2 = 5 minutes, 3 = 15 minutes, 4 = 30 minutes. */
+    const val APP_LOCK_IDLE = "app_lock_idle"
+    /** Suggestion 47: start screen; Long index. 0 = Home (default,
+     *  exactly as before), 1 = Subscriptions, 2 = Downloads,
+     *  3 = Library (You), 4 = last screen used. */
+    const val START_SCREEN = "start_screen"
+    /** Suggestion 50: manual Wi-Fi sync with the computer / another
+     *  phone; boolean toggle, default OFF. Nothing listens on any
+     *  port until Ahmad starts a sync by hand. */
+    const val LAN_SYNC_ENABLED = "lan_sync_enabled"
+
     /** Legacy master switch; only used to seed [GESTURE_KEYS]. */
     const val ENABLE_PLAYER_GESTURES = "enable_player_gestures"
 
@@ -295,6 +326,10 @@ object PreferenceKeys {
         OPML_IMPORT_ENABLED to true,
         HOME_WIDGET_ENABLED to true,
         APP_SHORTCUTS_ENABLED to true,
+        CARD_SWIPE_ENABLED to false,
+        APP_LOCK_ENABLED to false,
+        APP_LOCK_BIOMETRIC to true,
+        LAN_SYNC_ENABLED to false,
         SUBS_PROGRESS_ENABLED to true,
         SUBS_UNWATCHED_COUNT_ENABLED to true,
         ENABLE_SHOW_LIKES to true,

@@ -285,6 +285,39 @@ fun SubscriptionsScreen(state: SubscriptionsUiState, onAction: (SubscriptionsAct
             }
             MainNavigationBar("main", state.signedIn, null, selected = MainTab.Subscriptions) { tab -> onAction(SubscriptionsAction.Destination(tab)) }
         }
+        // mod.65 suggestion 42: immediate undo bar after a card swipe.
+        SwipeUndoState.pending?.let { (videoId, actionIndex) ->
+            val stamp = SwipeUndoState.stamp
+            LaunchedEffect(stamp) {
+                kotlinx.coroutines.delay(6_000)
+                if (SwipeUndoState.stamp == stamp) SwipeUndoState.pending = null
+            }
+            val actionLabel = stringResource(swipeActionLabelRes(
+                com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)))
+            Row(
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 76.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DesignTokens.Surface)
+                    .border(1.dp, DesignTokens.Link, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("swipe-undo-bar"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppText(
+                    stringResource(R.string.swipe_done, actionLabel),
+                    size = 14, line = 20)
+                Spacer(Modifier.width(16.dp))
+                AppText(
+                    stringResource(R.string.swipe_undo),
+                    Modifier.clickable {
+                        onAction(SubscriptionsAction.UndoSwipe(videoId, actionIndex))
+                        SwipeUndoState.pending = null
+                    }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    size = 14, line = 20, weight = FontWeight.Bold,
+                    color = DesignTokens.Link)
+            }
+        }
         // Long-press sheet (mod.16): Watch Later / big thumbnail / mark
         // watched for the video that was long-pressed.
         state.longPressVideoId?.let { videoId ->
@@ -1484,8 +1517,134 @@ internal fun SubscriptionsArtwork(asset: String, modifier: Modifier = Modifier) 
     com.hhst.youtubelite.ui.design.Artwork(asset, modifier)
 }
 
+/**
+ * mod.65 suggestion 42: the last swipe action, for the immediate
+ * undo bar at the bottom of the Subscriptions screen. Screen-level
+ * (not per-card) because Hide removes the card itself at once.
+ */
+internal object SwipeUndoState {
+    var pending by mutableStateOf<Pair<String, Int>?>(null)
+    var stamp by mutableStateOf(0L)
+}
+
 @Composable
 internal fun SubscriptionsVideoCard(item: FeedItem.Video, compact: Boolean, onAction: (SubscriptionsAction) -> Unit, watched: Boolean = false, watchedEnabled: Boolean = true, showProgress: Boolean = true,
+    selectionMode: Boolean = false, selected: Boolean = false) {
+    // mod.65 suggestion 42: swipe actions, off by default. While off
+    // (or in multi-select) the card is exactly as before.
+    val manager = remember {
+        org.koin.core.context.GlobalContext.getOrNull()
+            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+    }
+    val swipeEnabled = !selectionMode && manager != null &&
+        manager.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.CARD_SWIPE_ENABLED)
+    if (!swipeEnabled) {
+        SubscriptionsVideoCardBody(item, compact, onAction, watched,
+            watchedEnabled, showProgress, selectionMode, selected)
+        return
+    }
+    val rightAction = com.hhst.youtubelite.extension.SwipeCardAction.of(
+        manager.cardSwipeRight())
+    val leftAction = com.hhst.youtubelite.extension.SwipeCardAction.of(
+        manager.cardSwipeLeft())
+    if (rightAction == com.hhst.youtubelite.extension.SwipeCardAction.NONE &&
+        leftAction == com.hhst.youtubelite.extension.SwipeCardAction.NONE) {
+        SubscriptionsVideoCardBody(item, compact, onAction, watched,
+            watchedEnabled, showProgress, selectionMode, selected)
+        return
+    }
+    SwipeCardBox(item.id, rightAction, leftAction, onAction) {
+        SubscriptionsVideoCardBody(item, compact, onAction, watched,
+            watchedEnabled, showProgress, selectionMode, selected)
+    }
+}
+
+/**
+ * The swipe wrapper: dragging the card sideways reveals the chosen
+ * action's name behind it before release; releasing past the
+ * threshold fires it and raises the undo bar, anything shorter
+ * springs back and does nothing.
+ */
+@Composable
+private fun SwipeCardBox(
+    videoId: String,
+    rightAction: com.hhst.youtubelite.extension.SwipeCardAction,
+    leftAction: com.hhst.youtubelite.extension.SwipeCardAction,
+    onAction: (SubscriptionsAction) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    var offsetPx by remember(videoId) { mutableFloatStateOf(0f) }
+    val dragDp = with(density) { offsetPx.toDp().value }
+    val preview = com.hhst.youtubelite.extension.SwipeCardLogic
+        .previewAction(dragDp, rightAction, leftAction)
+    val previewLabel = preview?.let { stringResource(swipeActionLabelRes(it)) }
+    Box(Modifier.fillMaxWidth().clipToBounds()) {
+        if (preview != null && previewLabel != null) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(DesignTokens.Link.copy(alpha = 0.16f))
+                    .padding(horizontal = 16.dp),
+                contentAlignment = if (dragDp > 0) Alignment.CenterStart
+                    else Alignment.CenterEnd,
+            ) {
+                AppText(previewLabel, size = 15, line = 20,
+                    weight = FontWeight.Bold, color = DesignTokens.Link)
+            }
+        }
+        Box(
+            Modifier.offset {
+                androidx.compose.ui.unit.IntOffset(
+                    offsetPx.toInt().coerceIn(-600, 600), 0)
+            }
+                .pointerInput(videoId, rightAction, leftAction) {
+                    androidx.compose.foundation.gestures
+                        .detectHorizontalDragGestures(
+                            onDragEnd = {
+                                val fired = com.hhst.youtubelite.extension
+                                    .SwipeCardLogic.actionForDrag(
+                                        with(density) { offsetPx.toDp().value },
+                                        rightAction, leftAction)
+                                offsetPx = 0f
+                                if (fired != null) {
+                                    onAction(SubscriptionsAction.SwipeCard(
+                                        videoId, fired.ordinal))
+                                    if (fired != com.hhst.youtubelite.extension
+                                            .SwipeCardAction.DOWNLOAD) {
+                                        SwipeUndoState.pending =
+                                            videoId to fired.ordinal
+                                        SwipeUndoState.stamp =
+                                            System.currentTimeMillis()
+                                    }
+                                }
+                            },
+                            onDragCancel = { offsetPx = 0f },
+                        ) { change, dragAmount ->
+                            offsetPx += dragAmount
+                            change.consume()
+                        }
+                },
+        ) { content() }
+    }
+}
+
+internal fun swipeActionLabelRes(
+    action: com.hhst.youtubelite.extension.SwipeCardAction,
+): Int = when (action) {
+    com.hhst.youtubelite.extension.SwipeCardAction.NONE ->
+        R.string.settings_swipe_none
+    com.hhst.youtubelite.extension.SwipeCardAction.HIDE ->
+        R.string.settings_swipe_hide
+    com.hhst.youtubelite.extension.SwipeCardAction.WATCHED ->
+        R.string.settings_swipe_watched
+    com.hhst.youtubelite.extension.SwipeCardAction.WATCH_LATER ->
+        R.string.settings_swipe_watch_later
+    com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD ->
+        R.string.settings_swipe_download
+}
+
+@Composable
+private fun SubscriptionsVideoCardBody(item: FeedItem.Video, compact: Boolean, onAction: (SubscriptionsAction) -> Unit, watched: Boolean = false, watchedEnabled: Boolean = true, showProgress: Boolean = true,
     // Multi-select (mod.18 item 1b): in selection mode a tap selects
     // the video instead of opening it (long-press still opens the
     // Watch Later sheet); a selected card gets a link-coloured border.

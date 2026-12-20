@@ -314,6 +314,11 @@ sealed interface SubscriptionsAction {
     data class BlockChannel(val channelId: String) : SubscriptionsAction
     /** Unblock a channel. */
     data class UnblockChannel(val channelId: String) : SubscriptionsAction
+    // --- mod.65 suggestion 42: swipe actions on video cards ---
+    /** A card swipe fired [actionIndex] (SwipeCardAction ordinal). */
+    data class SwipeCard(val videoId: String, val actionIndex: Int) : SubscriptionsAction
+    /** Undo the swipe action that just fired (immediate undo bar). */
+    data class UndoSwipe(val videoId: String, val actionIndex: Int) : SubscriptionsAction
 }
 
 object SubscriptionsLayout {

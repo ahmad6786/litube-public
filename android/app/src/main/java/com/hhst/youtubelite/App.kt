@@ -84,6 +84,12 @@ class App : Application(), Configuration.Provider {
         com.hhst.youtubelite.extension.ExternalBackupScheduler.apply(this, extensionManager)
         com.hhst.youtubelite.extension.HomeWidgetRefreshScheduler.apply(this, extensionManager)
         com.hhst.youtubelite.extension.AppShortcuts.apply(this, extensionManager)
+        // mod.65: app-lock gate (46, off by default) and chosen start
+        // screen (47, Home by default). Both are no-ops at defaults.
+        registerActivityLifecycleCallbacks(
+            com.hhst.youtubelite.extension.AppLockGate(extensionManager))
+        registerActivityLifecycleCallbacks(
+            com.hhst.youtubelite.extension.StartScreenGate(extensionManager))
         // Atlas order #2 (18): auto-download on app open. Opt-in, off
         // by default; enqueues a one-time check gated by its own
         // network policy. No-op while the toggle is off.

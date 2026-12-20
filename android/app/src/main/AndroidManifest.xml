@@ -100,6 +100,8 @@
         <activity android:name=".library.HistoryActivity" android:exported="false" android:theme="@style/Theme.App.Home" />
         <activity android:name=".library.PlaylistsActivity" android:exported="false" android:theme="@style/Theme.App.Home" />
         <activity android:name=".settings.SettingsActivity" android:exported="false" android:theme="@style/Theme.App.Home" />
+        <!-- mod.65 suggestion 46: app lock screen (PIN / device lock / recovery code). -->
+        <activity android:name=".extension.AppLockActivity" android:exported="false" android:theme="@style/Theme.App.Home" android:excludeFromRecents="true" />
         <activity android:name=".settings.AdvancedActivity" android:exported="false" android:theme="@style/Theme.App.Home" />
         <activity android:name=".account.SignInActivity" android:exported="false" android:theme="@style/Theme.App.Home" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".account.ChatWebSignInActivity" android:exported="false" android:theme="@style/Theme.App.Home" android:windowSoftInputMode="adjustResize" />
