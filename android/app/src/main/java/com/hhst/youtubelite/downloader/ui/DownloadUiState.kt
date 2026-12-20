@@ -48,6 +48,8 @@ data class DownloadItemUiState(
     /** mod.62 suggestion 10: scheduled start time, 0 = none. */
     val scheduledAtMs: Long = 0L,
     val scheduleWifiOnly: Boolean = true,
+    /** mod.67: cached local-file duration, 0 = not read yet / unknown. */
+    val durationMs: Long = 0L,
 ) {
     /** What the row shows: the display name when set, else the original title. */
     val shownTitle: String get() = displayName?.takeIf { it.isNotBlank() } ?: title

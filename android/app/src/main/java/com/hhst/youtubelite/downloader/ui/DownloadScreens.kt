@@ -211,6 +211,7 @@ fun DownloadManagerScreen(
             note = meta.note,
             scheduledAtMs = meta.scheduledAtMs,
             scheduleWifiOnly = meta.scheduleWifiOnly,
+            durationMs = meta.durationMs,
         )
     }
     val searchText = searchQuery.trim().lowercase()
@@ -230,6 +231,7 @@ fun DownloadManagerScreen(
                     note = meta.note,
                     scheduledAtMs = meta.scheduledAtMs,
                     scheduleWifiOnly = meta.scheduleWifiOnly,
+                    durationMs = meta.durationMs,
                 )
             }
     }
@@ -1238,6 +1240,7 @@ private fun DownloadBatchPane(
                 note = meta.note,
                 scheduledAtMs = meta.scheduledAtMs,
                 scheduleWifiOnly = meta.scheduleWifiOnly,
+                durationMs = meta.durationMs,
             )
         }
     }

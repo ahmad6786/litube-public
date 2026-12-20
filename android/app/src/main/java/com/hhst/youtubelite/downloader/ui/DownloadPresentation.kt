@@ -186,8 +186,28 @@ object DownloadPresentation {
         else -> false
     }
 
-    /** Keep received bytes visible during pauses; percentages require a known total. */
-    fun progressText(status: DownloadStatus, progressBytes: Long, expectedBytes: Long?): String? {
+    /** mod.67: clock label for a downloaded video's duration; null when
+     *  unknown, so a row never shows a wrong number. */
+    fun formatDuration(durationMs: Long): String? {
+        if (durationMs <= 0L) return null
+        val totalSeconds = durationMs / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+
+    /** Keep received bytes visible during pauses; percentages require a known total.
+     *  mod.67: a completed download shows no progress line at all — the size
+     *  already sits in the meta line, so "100% · X / X" was pure repetition. */
+    fun progressText(
+        status: DownloadStatus,
+        progressBytes: Long,
+        expectedBytes: Long?,
+        complete: Boolean = false,
+    ): String? {
+        if (complete) return null
         if (status == DownloadStatus.FAILED || status == DownloadStatus.CANCELLED) return null
         if (status != DownloadStatus.RUNNING && progressBytes <= 0L) return null
         val received = progressBytes.coerceAtLeast(0L)

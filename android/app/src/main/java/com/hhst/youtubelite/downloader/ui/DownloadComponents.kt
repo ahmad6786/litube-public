@@ -339,10 +339,34 @@ private fun DownloadRowDetails(item: DownloadItemUiState, stacked: Boolean) {
         item.audioOnly -> stringResource(R.string.download_audio)
         else -> ""
     }
-    val progressText = DownloadPresentation.progressText(item.status, item.progressBytes, item.expectedBytes)
+    val progressText = DownloadPresentation.progressText(
+        item.status, item.progressBytes, item.expectedBytes,
+        complete = item.phase == DownloadPhase.COMPLETE,
+    )
     val failure = DownloadPresentation.failureReason(item)?.let { failureCopy(it) }
+    // mod.67: duration from the downloaded file itself, read once off the
+    // main thread and cached in the extras store. No network, ever; an
+    // unreadable file simply shows no duration instead of a wrong number.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var durationMs by remember(item.taskId, item.durationMs) {
+        mutableStateOf(item.durationMs)
+    }
+    LaunchedEffect(item.taskId, item.phase, item.publishedUris) {
+        if (durationMs > 0L || item.phase != DownloadPhase.COMPLETE ||
+            item.fileMissing || item.publishedUris.isEmpty()
+        ) return@LaunchedEffect
+        val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            readLocalDurationMs(context, item.publishedUris)
+        }
+        if (read > 0L) {
+            durationMs = read
+            com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+                .updateMeta(context, item.taskId) { it.copy(durationMs = read) }
+        }
+    }
+    val duration = DownloadPresentation.formatDuration(durationMs).orEmpty()
     Column(Modifier.fillMaxWidth()) {
-        val meta = listOf(kind, quality, size).filter { it.isNotBlank() }.joinToString(" · ")
+        val meta = listOf(kind, quality, size, duration).filter { it.isNotBlank() }.joinToString(" · ")
         // Preserve normal row height across status changes; stacked rows grow with their text.
         if (stacked && meta.isNotBlank()) Text(
             text = meta,
@@ -518,4 +542,29 @@ internal fun phaseString(phase: PhaseCopy): Int = when (phase) {
     PhaseCopy.FAILED -> R.string.download_failed
     PhaseCopy.CANCELLED -> R.string.download_cancelled
     PhaseCopy.QUEUED -> R.string.download_queued
+}
+
+
+/**
+ * mod.67: read a downloaded file's duration from the file itself with
+ * MediaMetadataRetriever over its published local uri. Local only — a
+ * content/file uri never touches the network. 0 when unreadable.
+ */
+private fun readLocalDurationMs(context: android.content.Context, uris: List<String>): Long {
+    for (raw in uris) {
+        val uri = DownloadFileShare.parseOpenable(raw) ?: continue
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val ms = retriever
+                .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            if (ms > 0L) return ms
+        } catch (_: Exception) {
+            // Try the next published file; unknown stays unknown.
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+    return 0L
 }

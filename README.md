@@ -127,7 +127,3 @@ Actions ← **windows** ← Run workflow.
 ## الريبوهات القديمة
 
 `ahmad6786/litube-mod` فضل زي ما هو. ما اتعدلش فيه ولا اتمسح.
-
-## الترخيص وحقوق الملكية
-
-البرنامج الأصلي LiTube من مشروع [HydeYYHH/Litube](https://github.com/HydeYYHH/Litube)، ومرخّص تحت رخصة GNU General Public License v3.0 (GPL-3.0). نص الرخصة كامل في ملف `LICENSE` في جذر الريبو، والتعديلات اللي في الريبو ده منشورة تحت نفس الرخصة. كل حقوق الشغل الأصلي محفوظة لأصحابه.

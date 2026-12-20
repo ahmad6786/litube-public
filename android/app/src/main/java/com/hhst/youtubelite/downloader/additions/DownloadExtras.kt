@@ -79,10 +79,13 @@ data class DownloadMeta(
     val scheduledAtMs: Long = 0L,
     /** Suggestion 10: network condition chosen for the scheduled start. */
     val scheduleWifiOnly: Boolean = true,
+    /** mod.67: duration read once from the downloaded file itself, cached
+     *  here so the row never re-reads the file and never asks the network. */
+    val durationMs: Long = 0L,
 ) {
     val isEmpty: Boolean
         get() = displayName.isNullOrBlank() && note.isNullOrBlank() &&
-            trashedAtMs <= 0L && scheduledAtMs <= 0L
+            trashedAtMs <= 0L && scheduledAtMs <= 0L && durationMs <= 0L
 }
 
 /** Suggestion 33: a local playlist of downloads, on this phone only. */
