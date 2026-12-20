@@ -470,7 +470,7 @@ class PlayerViewModel(
                 sponsorChipHighlight = s.sponsorChipHighlight,
                 discontinuityEpoch = s.discontinuityEpoch,
                 subtitleOffsetMs = s.subtitleOffsetMs,
-                videoFps = s.videoFormat?.frameRate?.takeIf { it > 0 } ?: it.videoFps,
+                videoFps = s.videoFormat?.fps?.takeIf { it > 0 }?.toFloat() ?: it.videoFps,
             )
         }
         maybeSyncQueue(s)
