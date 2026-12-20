@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="channel_more_links">
+        <item quantity="one">మరియు మరో %1$d లింక్</item>
+        <item quantity="other">మరియు మరో %1$d లింక్‌లు</item>
+    </plurals>
+    <plurals name="subs_window_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="subs_unwatched_count">
+        <item quantity="one">%1$d video not watched yet</item>
+        <item quantity="other">%1$d videos not watched yet</item>
+    </plurals>
+    <plurals name="subs_group_count">
+        <item quantity="one">%1$d group</item>
+        <item quantity="other">%1$d groups</item>
+    </plurals>
+</resources>

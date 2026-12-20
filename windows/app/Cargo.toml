@@ -1,0 +1,15 @@
+[package]
+name = "litube-windows"
+version = "6.2.0"
+edition = "2021"
+description = "LiTube for Windows — Rust desktop YouTube client"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+litube-core = { path = "../core" }

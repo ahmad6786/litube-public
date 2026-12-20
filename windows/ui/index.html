@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LiTube Windows</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="features.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="play-mark">&#9654;</span> LiTube <span class="win">Windows</span> <span class="ver">v6.1.0</span></div>
+  <div class="search">
+    <input id="search-input" type="text" placeholder="ابحث في يوتيوب..." autocomplete="off">
+    <select id="search-duration" title="بحث متقدم: مدة الفيديو">
+      <option value="all">كل المدد</option>
+      <option value="short">قصير (أقل من 4 دقائق)</option>
+      <option value="medium">متوسط (4–20 دقيقة)</option>
+      <option value="long">طويل (أكثر من 20 دقيقة)</option>
+    </select>
+    <button id="search-btn">بحث</button>
+  </div>
+  <div class="account">
+    <button id="account-btn" class="ghost">تسجيل الدخول</button>
+  </div>
+</header>
+<nav class="tabs">
+  <button id="tab-home">الرئيسية</button>
+  <button id="tab-search" class="active">بحث</button>
+  <button id="tab-subs">الاشتراكات</button>
+  <button id="tab-watchlater">شاهد لاحقاً <span id="wl-count" class="count"></span></button>
+  <button id="tab-downloads">التنزيلات</button>
+  <button id="tab-history">السجل</button>
+  <button id="tab-myplaylists">قوائمي</button>
+  <button id="tab-settings">⚙ الإعدادات</button>
+</nav>
+<main>
+  <section id="player-section" class="hidden">
+    <div class="player-wrap">
+      <video id="player" controls autoplay></video>
+      <div id="subtitle-overlay" class="hidden"></div>
+      <div id="skip-notice" class="hidden"></div>
+    </div>
+    <div id="seekbar-wrap" class="hidden">
+      <div id="seekbar" title="شريط التقدم — الفصول والصور المصغّرة">
+        <div id="seekbar-fill"></div>
+        <div id="seekbar-chapters"></div>
+        <div id="seekbar-preview" class="hidden"><div id="seekbar-preview-img"></div><div id="seekbar-preview-label"></div></div>
+      </div>
+      <div class="seekbar-row">
+        <span id="seekbar-time" class="lbl"></span>
+        <span id="chapter-current" class="lbl"></span>
+        <button id="chapters-toggle" class="mini ghost hidden">الفصول</button>
+        <button id="transcript-toggle" class="mini ghost hidden">النص المكتوب</button>
+        <label class="quality-label hidden" id="subtitle-lang-wrap">الترجمة:
+          <select id="subtitle-lang"><option value="">بدون</option></select>
+        </label>
+      </div>
+      <div id="chapters-list" class="hidden"></div>
+      <div id="transcript-panel" class="hidden">
+        <input id="transcript-search" type="text" placeholder="ابحث في نص الفيديو..." autocomplete="off">
+        <div id="transcript-list"></div>
+      </div>
+    </div>
+    <div class="player-info">
+      <div>
+        <div id="player-title"></div>
+        <div id="player-meta"></div>
+      </div>
+      <button id="player-close">إغلاق المشغّل</button>
+    </div>
+    <div class="player-actions">
+      <label class="quality-label">الجودة:
+        <select id="quality-select">
+          <option value="">تلقائي</option>
+        </select>
+      </label>
+      <button id="player-download" class="ghost">⬇ تنزيل</button>
+      <button id="player-watchlater" class="ghost">⏰ شاهد لاحقاً</button>
+      <button id="player-hide" class="ghost">🙈 إخفاء الفيديو</button>
+      <label class="quality-label">السرعة:
+        <select id="speed-select">
+          <option value="0.1">0.1x</option><option value="0.25">0.25x</option>
+          <option value="0.5">0.5x</option><option value="0.75">0.75x</option>
+          <option value="1">1x</option><option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option><option value="1.75">1.75x</option>
+          <option value="2">2x</option><option value="2.5">2.5x</option>
+          <option value="3">3x</option><option value="4">4x</option>
+          <option value="5">5x</option>
+        </select>
+      </label>
+      <span class="trim-box">
+        <input id="trim-start" type="text" placeholder="من 0:00" title="بداية القص (دقيقة:ثانية أو ثوانٍ)">
+        <input id="trim-end" type="text" placeholder="إلى 1:00" title="نهاية القص (دقيقة:ثانية أو ثوانٍ)">
+        <button id="player-trim-download" class="ghost">✂ تنزيل مقصوص</button>
+      </span>
+    </div>
+    <div id="queue-bar" class="hidden">
+      <span id="queue-info"></span>
+      <button id="queue-next" class="ghost">التالي ⏭</button>
+    </div>
+    <div id="comments-section">
+      <h3>التعليقات <span id="comments-count"></span></h3>
+      <div id="comment-composer" class="hidden">
+        <textarea id="comment-input" rows="2" placeholder="اكتب تعليقاً..."></textarea>
+        <button id="comment-post">نشر التعليق</button>
+      </div>
+      <div id="comments-list"></div>
+      <button id="comments-more" class="ghost hidden">المزيد من التعليقات</button>
+    </div>
+  </section>
+  <div id="status"></div>
+  <section id="auth-panel" class="hidden">
+    <button id="auth-back" class="ghost">← رجوع</button>
+    <div id="auth-signin-view">
+      <h3>تسجيل الدخول بحساب Google</h3>
+      <p class="auth-text">من غير اسم مستخدم ولا كلمة مرور — افتح <b>youtube.com/activate</b> على تليفونك أو الكمبيوتر واكتب الكود ده:</p>
+      <div id="auth-code"></div>
+      <p class="auth-alt">لو الصفحة ما قبلتش الكود، جرّب google.com/device بنفس الكود.</p>
+      <div id="auth-status" class="auth-text"></div>
+      <button id="auth-cancel" class="ghost">إلغاء</button>
+    </div>
+    <div id="auth-signedin-view" class="hidden">
+      <h3>الحساب</h3>
+      <div id="auth-account"></div>
+      <button id="auth-signout" class="ghost">تسجيل الخروج</button>
+    </div>
+  </section>
+  <section id="channel-panel" class="hidden">
+    <button id="channel-back" class="ghost">← رجوع</button>
+    <div id="channel-header"></div>
+    <div id="channel-playlists"></div>
+  </section>
+  <section id="playlist-panel" class="hidden">
+    <button id="playlist-back" class="ghost">← رجوع</button>
+    <div id="playlist-header"></div>
+    <div class="playlist-actions">
+      <button id="playlist-playall">▶ تشغيل الكل</button>
+      <button id="playlist-downloadall" class="ghost">⬇ تنزيل الكل</button>
+      <button id="playlist-follow" class="ghost">متابعة القائمة</button>
+      <label class="chk"><input type="checkbox" id="playlist-autodl"> تنزيل تلقائي للجديد</label>
+    </div>
+    <div id="playlist-list"></div>
+  </section>
+  <section id="subs-panel" class="hidden">
+    <div class="add-channel">
+      <input id="channel-input" type="text" placeholder="الصق رابط القناة أو @الاسم أو معرّف القناة (UC...)" autocomplete="off">
+      <button id="channel-add-btn">إضافة قناة</button>
+    </div>
+    <div id="channel-list"></div>
+    <div class="subs-block">
+      <h3>إدارة المجموعات</h3>
+      <div class="group-add">
+        <input id="subs-group-input" type="text" placeholder="اسم مجموعة جديدة" autocomplete="off">
+        <button id="subs-group-add">إضافة مجموعة</button>
+      </div>
+      <div id="subs-group-list" class="group-list"></div>
+    </div>
+    <div id="subs-group-filters" class="chip-row"></div>
+    <div class="subs-block">
+      <div class="feed-row">
+        <input id="subs-search" type="text" placeholder="ابحث في فيد الاشتراكات..." autocomplete="off">
+        <button id="subs-refresh" class="ghost">↻ تحديث الفيد</button>
+      </div>
+      <div class="feed-row chip-row" id="subs-window">
+        <span class="lbl">الفترة:</span>
+        <button class="chip win-chip active" data-days="all">الكل</button>
+        <button class="chip win-chip" data-days="3">3 أيام</button>
+        <button class="chip win-chip" data-days="7">7 أيام</button>
+        <button class="chip win-chip" data-days="14">14 يوم</button>
+        <button class="chip win-chip" data-days="30">30 يوم</button>
+        <button class="chip win-chip" data-days="custom">مخصص</button>
+        <span id="subs-custom-wrap" class="hidden">
+          <input id="subs-custom-days" type="number" min="1" max="90" value="14"> يوم
+          <button id="subs-custom-apply" class="mini">تطبيق</button>
+        </span>
+      </div>
+      <div class="feed-row">
+        <label class="chk"><input type="checkbox" id="subs-hide-watched"> إخفاء المقروءة</label>
+        <button id="subs-oldest-first" class="chip">الأقدم أولًا</button>
+        <button id="subs-mark-all">تحديد الكل كمقروء</button>
+        <button id="subs-select-toggle" class="ghost">تحديد</button>
+      </div>
+      <div class="feed-row">
+        <label class="chk">من <input type="date" id="subs-from"></label>
+        <label class="chk">إلى <input type="date" id="subs-to"></label>
+        <button id="subs-mark-range" class="ghost">تحديد الفترة كمقروء</button>
+      </div>
+      <div class="feed-row">
+        <button id="subs-play-all">▶ تشغيل كل غير المقروء</button>
+        <button id="subs-download-all" class="ghost">⬇ تنزيل كل غير المقروء</button>
+        <button id="subs-group-download-all" class="ghost">⬇ تنزيل كل المجموعة المحددة</button>
+      </div>
+      <div id="subs-selection-bar" class="sel-bar hidden">
+        <span id="subs-sel-count"></span>
+        <button id="subs-mark-selected">تحديد كمقروء</button>
+        <button id="subs-sel-cancel" class="ghost">إلغاء</button>
+      </div>
+      <div id="subs-unwatched-count" class="unwatched-line"></div>
+    </div>
+    <div class="subs-block subs-settings">
+      <h3>إعدادات الاشتراكات</h3>
+      <label class="chk"><input type="checkbox" id="subs-set-hide-watched"> إخفاء الفيديوهات المقروءة</label>
+      <label class="chk"><input type="checkbox" id="subs-set-oldest-first"> ترتيب الأقدم أولًا</label>
+    </div>
+  </section>
+  <section id="downloads-panel" class="hidden">
+    <div class="feed-row">
+      <input id="downloads-search" type="text" placeholder="ابحث في التنزيلات (العنوان أو القناة)..." autocomplete="off">
+      <span id="downloads-total-size" class="lbl"></span>
+    </div>
+    <div id="downloads-list"></div>
+  </section>
+  <section id="continue-section" class="hidden">
+    <h3>▶ أكمل المشاهدة</h3>
+    <div id="continue-row" class="continue-row"></div>
+  </section>
+  <section id="history-panel" class="hidden">
+    <div class="feed-row">
+      <input id="history-search" type="text" placeholder="ابحث في سجل المشاهدة (العنوان أو القناة)..." autocomplete="off">
+      <label class="chk">الترتيب:
+        <select id="history-sort">
+          <option value="newest">الأحدث أولًا</option>
+          <option value="oldest">الأقدم أولًا</option>
+          <option value="title">العنوان أ–ي</option>
+          <option value="channel">القناة أ–ي</option>
+          <option value="duration">الأطول أولًا</option>
+        </select>
+      </label>
+      <button id="history-clear" class="ghost">مسح السجل</button>
+    </div>
+    <div id="history-count" class="unwatched-line"></div>
+    <div id="history-list"></div>
+  </section>
+  <section id="myplaylists-panel" class="hidden">
+    <div class="add-channel">
+      <input id="myplaylist-input" type="text" placeholder="اسم قائمة جديدة..." autocomplete="off">
+      <button id="myplaylist-add">إنشاء قائمة</button>
+    </div>
+    <div id="myplaylists-list"></div>
+    <div id="myplaylist-detail" class="hidden">
+      <div class="feed-row">
+        <button id="myplaylist-back" class="ghost">← كل القوائم</button>
+        <span id="myplaylist-title" class="pl-view-title"></span>
+      </div>
+      <div class="playlist-actions">
+        <button id="myplaylist-playall">▶ تشغيل الكل</button>
+        <button id="myplaylist-downloadall" class="ghost">⬇ تنزيل الكل</button>
+        <button id="myplaylist-rename" class="ghost">إعادة تسمية</button>
+        <button id="myplaylist-delete" class="ghost">حذف القائمة</button>
+      </div>
+      <div id="myplaylist-videos"></div>
+    </div>
+  </section>
+  <section id="settings-panel" class="hidden">
+    <div class="chip-row" id="settings-tabs">
+      <button class="chip set-tab active" data-st="language">اللغة</button>
+      <button class="chip set-tab" data-st="subs">الاشتراكات</button>
+      <button class="chip set-tab" data-st="channels">القنوات</button>
+      <button class="chip set-tab" data-st="appearance">المظهر</button>
+      <button class="chip set-tab" data-st="downloads">التنزيلات والنسخ الاحتياطي</button>
+      <button class="chip set-tab" data-st="features">ميزات جديدة</button>
+    </div>
+    <div class="subs-block set-page" data-sp="language">
+      <h3>اللغة</h3>
+      <label class="chk">لغة الواجهة / اتجاهها:
+        <select id="set-language"><option value="ar">العربية (RTL)</option><option value="en">English (LTR)</option></select>
+      </label>
+    </div>
+    <div class="subs-block set-page hidden" data-sp="subs">
+      <h3>الاشتراكات</h3>
+      <label class="chk"><input type="checkbox" id="set-hide-watched"> إخفاء الفيديوهات المقروءة</label>
+      <label class="chk"><input type="checkbox" id="set-oldest-first"> ترتيب الأقدم أولًا</label>
+      <label class="chk"><input type="checkbox" id="set-refresh-on-open"> تحديث الاشتراكات عند فتح التطبيق</label>
+      <label class="chk"><input type="checkbox" id="set-periodic-refresh"> تحديث دوري أثناء فتح التطبيق (لا يعمل والتطبيق مقفول)</label>
+      <label class="chk">كل
+        <select id="set-refresh-hours"><option value="1">ساعة</option><option value="4">4 ساعات</option><option value="6">6 ساعات</option><option value="12">12 ساعة</option><option value="24">24 ساعة</option></select>
+      </label>
+      <label class="chk"><input type="checkbox" id="set-auto-download"> تنزيل تلقائي للقنوات المفعّلة عند الفتح/التحديث (فعّل كل قناة من شريحتها في الاشتراكات)</label>
+      <h3>قوائم التشغيل المتابَعة</h3>
+      <div id="followed-playlists-list"></div>
+      <button id="followed-check" class="ghost">فحص القوائم المتابَعة الآن</button>
+    </div>
+    <div class="subs-block set-page hidden" data-sp="channels">
+      <h3>القنوات</h3>
+      <button id="export-channels">تصدير قائمة القنوات كملف</button>
+      <h3>حاجب الفيديوهات</h3>
+      <label class="chk"><input type="checkbox" id="blocker-enabled"> تفعيل الحاجب (يطبّق على البحث والرئيسية والاشتراكات والقنوات)</label>
+      <div class="feed-row"><input id="blocker-channel-input" type="text" placeholder="اسم قناة محجوبة"><button id="blocker-channel-add" class="ghost">حجب قناة</button></div>
+      <div id="blocker-channels-list" class="group-list"></div>
+      <div class="feed-row"><input id="blocker-keyword-input" type="text" placeholder="كلمة في العنوان"><button id="blocker-keyword-add" class="ghost">حجب كلمة</button></div>
+      <div id="blocker-keywords-list" class="group-list"></div>
+      <label class="chk">حجب المشاهدات القليلة — أقل من <input id="blocker-min-views" type="number" min="0" value="0"> مشاهدة (0 = معطّل)</label>
+      <div class="feed-row"><span class="lbl">حجب لغة العنوان:</span>
+        <label class="chk"><input type="checkbox" id="blocker-lang-ar"> عربي</label>
+        <label class="chk"><input type="checkbox" id="blocker-lang-en"> إنجليزي/لاتيني</label>
+        <label class="chk"><input type="checkbox" id="blocker-lang-other"> لغات أخرى</label>
+      </div>
+      <h3>الفيديوهات المخفية</h3>
+      <div id="hidden-videos-list"></div>
+    </div>
+    <div class="subs-block set-page hidden" data-sp="appearance">
+      <h3>المظهر</h3>
+      <label class="chk">التصميم:
+        <select id="set-design"><option value="current">الحالي</option><option value="glass">زجاجي</option></select>
+      </label>
+      <label class="chk">المظهر:
+        <select id="set-theme"><option value="dark">داكن</option><option value="light">فاتح</option><option value="amoled">أسود كامل (AMOLED)</option></select>
+      </label>
+      <label class="chk">لون التمييز:
+        <input type="color" id="set-accent" value="#ff0000">
+        <button id="set-accent-reset" class="mini ghost" type="button">الافتراضي (أحمر)</button>
+      </label>
+      <label class="chk">سرعة التشغيل الافتراضية:
+        <select id="set-speed">
+          <option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option><option value="1">1x</option><option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option>
+          <option value="2.5">2.5x</option><option value="3">3x</option><option value="4">4x</option><option value="5">5x</option>
+        </select>
+      </label>
+    </div>
+    <div class="subs-block set-page hidden" data-sp="downloads">
+      <h3>التنزيلات والنسخ الاحتياطي</h3>
+      <div id="settings-downloads-size" class="lbl"></div>
+      <div class="feed-row">
+        <button id="backup-export">تصدير نسخة احتياطية كاملة</button>
+        <label class="chk">استيراد نسخة: <input id="backup-import" type="file" accept=".json,application/json"></label>
+      </div>
+      <div class="feed-row">
+        <button id="settings-export" class="ghost">تصدير الإعدادات فقط</button>
+        <label class="chk">استيراد الإعدادات: <input id="settings-import" type="file" accept=".json,application/json"></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="set-scheduled-backup"> نسخ احتياطي مجدول أثناء فتح التطبيق (يحتفظ بآخر 3)</label>
+      <label class="chk">كل
+        <select id="set-backup-hours"><option value="24">يوم</option><option value="168">أسبوع</option></select>
+      </label>
+      <div id="auto-backups-list"></div>
+    </div>
+  </section>
+  <div id="link-dialog" class="hidden">
+    <div class="link-dialog-box">
+      <h3 id="link-dialog-title">رابط يوتيوب</h3>
+      <div id="link-dialog-body"></div>
+      <div class="feed-row">
+        <button id="link-dialog-play">▶ تشغيل</button>
+        <button id="link-dialog-download" class="ghost">⬇ تنزيل</button>
+        <button id="link-dialog-watchlater" class="ghost">⏰ شاهد لاحقاً</button>
+        <button id="link-dialog-cancel" class="ghost">إلغاء</button>
+      </div>
+    </div>
+  </div>
+  <section id="dl-channel-panel" class="hidden">
+    <button id="dl-channel-back" class="ghost">← رجوع</button>
+    <div id="dl-channel-header"></div>
+    <div id="dl-channel-list"></div>
+  </section>
+  <section id="results" class="grid"></section>
+</main>
+<script src="app.js"></script>
+<script src="features.js"></script>
+</body>
+</html>

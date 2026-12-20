@@ -1,0 +1,591 @@
+version: 2.1
+
+# LiTube — build, sign and publish the Android release, end to end.
+#
+# Why CircleCI: GitHub Actions is blocked on the account until 2027-01-01, and
+# nothing has to be moved by hand here. One pipeline: take the upstream LiTube
+# source at the pinned commit, lay this repo's android/app over it, build the
+# release APKs, sign them with the December 2026 key, check the certificate
+# fingerprint, then create/update the GitHub release and attach the APKs.
+#
+# Project environment variables (Project Settings → Environment Variables):
+#   KS_B64          base64 of the release keystore (December 2026 key)
+#   KS_STORE_PASS   keystore password
+#   KS_KEY_ALIAS    key alias inside the keystore (litube)
+#   KS_KEY_PASS     key password (same value as KS_STORE_PASS for this key)
+#   GH_TOKEN        GitHub token with contents:write on ahmad6786/litube
+#
+# Nothing in this file is a secret.
+#
+# Publishing needs a human: the workflow starts with an approval job, so a
+# push only queues the pipeline and a release is created only after someone
+# approves it.
+
+parameters:
+  release_tag:
+    type: string
+    default: "v4.0.0-mod.59"
+  publish:
+    type: boolean
+    # mod.38: the first pipeline builds and tests only. Publishing is a second
+    # run with publish=true, after the build has been looked at.
+    default: false
+
+jobs:
+  # mod.38: JVM unit tests for the pure logic behind the fixes (resume
+  # decision, save-image reason, cache-clear arithmetic) plus the upstream
+  # suite. No emulator: this is the docker image only.
+  unit-tests:
+    docker:
+      - image: cimg/openjdk:17.0
+    resource_class: large
+    steps:
+      - checkout
+
+      # mod.38 cost: the Gradle build was 18.6 minutes of a 22-minute job, all of
+      # it repeated from scratch. ~/.gradle holds the dependency cache and the
+      # wrapper's own distribution; both survive between runs now.
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+            - gradle-v1-{{ .Branch }}-
+            - gradle-v1-
+
+      - run:
+          name: Install Android SDK (platform 36, build-tools 36)
+          # The downloads below print nothing until they finish (progress bars are
+          # buffered when stdout is not a TTY), so the default 10-minute silence
+          # timeout kills the step. Give it room.
+          no_output_timeout: 30m
+          command: |
+            echo "installing Android SDK"
+            set -euo pipefail
+            curl -fsSL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            sudo mkdir -p /opt/android-sdk/cmdline-tools
+            sudo unzip -q /tmp/cmdline.zip -d /opt/android-sdk/cmdline-tools
+            sudo mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+            export ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
+            # `sdkmanager --licenses` prompts on stdin and hangs on a non-TTY runner
+            # (that is what killed the 16:08 run), so accept the licences by writing
+            # the licence files sdkmanager itself would create.
+            sudo chown -R "$(id -u):$(id -g)" /opt/android-sdk
+            mkdir -p "$ANDROID_HOME/licenses"
+            printf '%s\n' \
+              8933bad161af4178b1185d1a37fbf41ea5269c55 \
+              d56f5187479451eabf01fb78af6dfcb131a6481e \
+              24333f8a63b6825ea9c5514f83c2829b004d1fee > "$ANDROID_HOME/licenses/android-sdk-license"
+            printf '%s\n' 84831b9409646a918e30573bab4c9c91346d8abd > "$ANDROID_HOME/licenses/android-sdk-preview-license"
+            printf '%s\n' 601085b94cd77f0b54ff86406957099ebe79c4d6 > "$ANDROID_HOME/licenses/android-googletv-license"
+            echo "downloading platform-tools, android-36, build-tools 36"
+            /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$ANDROID_HOME \
+              --verbose "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            echo "Android SDK ready"
+            echo 'export ANDROID_HOME=/opt/android-sdk' >> "$BASH_ENV"
+            echo 'export ANDROID_SDK_ROOT=/opt/android-sdk' >> "$BASH_ENV"
+
+      - run:
+          name: Lay this repo's app over the upstream source
+          command: |
+            set -euo pipefail
+            mkdir -p /tmp/src
+            curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+            tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+            cp -r "$CIRCLE_WORKING_DIRECTORY/android/app/." /tmp/src/app/
+            echo "sdk.dir=$ANDROID_HOME" > /tmp/src/local.properties
+            chmod +x /tmp/src/gradlew
+
+      - run:
+          name: Run the JVM unit tests
+          no_output_timeout: 30m
+          command: |
+            set -o pipefail
+            cd /tmp/src
+            ./gradlew :app:testDebugUnitTest --build-cache --no-daemon --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" --max-workers=2 2>&1 | tail -60
+
+      - run:
+          name: Publish the test report
+          when: always
+          command: |
+            mkdir -p /tmp/test-report
+            cp -r /tmp/src/app/build/reports/tests/testDebugUnitTest/. /tmp/test-report/ 2>/dev/null || true
+            find /tmp/src/app/build/test-results -name '*.xml' 2>/dev/null | wc -l || true
+
+      - save_cache:
+          when: always
+          key: gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+
+      - store_artifacts:
+          path: /tmp/test-report
+          destination: unit-test-report
+
+  # The APKs are built here, on the cheap executor, and handed to the device
+  # job through a workspace. The device job used to run Gradle itself: 17-19
+  # minutes of machine-large time (20 credits a minute) for a build that a
+  # docker large box does just as well, and that is 76% of the device job's
+  # cost. Nothing about what is built or how it is signed changed.
+  build-apks:
+    docker:
+      - image: cimg/openjdk:17.0
+    resource_class: large
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+            - gradle-v1-{{ .Branch }}-
+            - gradle-v1-
+
+      - run:
+          name: Install Android SDK (platform 36, build-tools 36)
+          no_output_timeout: 30m
+          command: |
+            echo "installing Android SDK"
+            set -euo pipefail
+            curl -fsSL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            sudo mkdir -p /opt/android-sdk/cmdline-tools
+            sudo unzip -q /tmp/cmdline.zip -d /opt/android-sdk/cmdline-tools
+            sudo mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+            export ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
+            sudo chown -R "$(id -u):$(id -g)" /opt/android-sdk
+            mkdir -p "$ANDROID_HOME/licenses"
+            printf '%s\n' \
+              8933bad161af4178b1185d1a37fbf41ea5269c55 \
+              d56f5187479451eabf01fb78af6dfcb131a6481e \
+              24333f8a63b6825ea9c5514f83c2829b004d1fee > "$ANDROID_HOME/licenses/android-sdk-license"
+            printf '%s\n' 84831b9409646a918e30573bab4c9c91346d8abd > "$ANDROID_HOME/licenses/android-sdk-preview-license"
+            printf '%s\n' 601085b94cd77f0b54ff86406957099ebe79c4d6 > "$ANDROID_HOME/licenses/android-googletv-license"
+            echo "downloading platform-tools, android-36, build-tools 36"
+            /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$ANDROID_HOME \
+              --verbose "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            echo "Android SDK ready"
+            echo 'export ANDROID_HOME=/opt/android-sdk' >> "$BASH_ENV"
+            echo 'export ANDROID_SDK_ROOT=/opt/android-sdk' >> "$BASH_ENV"
+
+      - run:
+          name: Lay this repo's app over the upstream source
+          command: |
+            set -euo pipefail
+            mkdir -p /tmp/src
+            curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+            tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+            cp -r "$CIRCLE_WORKING_DIRECTORY/android/app/." /tmp/src/app/
+            echo "sdk.dir=$ANDROID_HOME" > /tmp/src/local.properties
+            chmod +x /tmp/src/gradlew
+
+      - run:
+          name: Build the debug, androidTest and release APKs
+          no_output_timeout: 40m
+          command: |
+            set -o pipefail
+            cd /tmp/src
+            ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease \
+              --build-cache --no-daemon --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" --max-workers=2 \
+              -x lintVitalRelease 2>&1 | tail -15
+            ls -l app/build/outputs/apk/debug/ app/build/outputs/apk/androidTest/debug/ app/build/outputs/apk/release/
+
+      - run:
+          name: Sign the release APK with the December key and collect all three
+          command: |
+            set -euo pipefail
+            cd /tmp/src
+            BT="$ANDROID_HOME/build-tools/36.0.0"
+            U=$(ls app/build/outputs/apk/release/*.apk | head -1)
+            cp "$U" /tmp/universal-unsigned.apk
+            cp "$U" /tmp/arm64-unsigned.apk
+            zip -q -d /tmp/arm64-unsigned.apk "lib/armeabi-v7a/*" "lib/x86/*" "lib/x86_64/*" || true
+            printf '%s' "$KS_B64" | base64 -d > /tmp/ks.jks
+            ALIAS="${KS_KEY_ALIAS:-litube}"
+            EXPECTED=6bebfc3e8c9527d11344593c3318813f29142cca63fb9dd995b8bdc2ff753b9e
+            mkdir -p /tmp/apks
+            for v in universal arm64; do
+              "$BT/zipalign" -f 4 "/tmp/$v-unsigned.apk" "/tmp/$v-aligned.apk"
+              "$BT/apksigner" sign --ks /tmp/ks.jks --ks-key-alias "$ALIAS" \
+                --ks-pass env:KS_STORE_PASS --key-pass env:KS_KEY_PASS \
+                --out "/tmp/apks/litube-$v.apk" "/tmp/$v-aligned.apk"
+              SHA=$("$BT/apksigner" verify --print-certs "/tmp/apks/litube-$v.apk" \
+                    | sed -n 's/.*certificate SHA-256 digest: *//p' | head -1 | tr -d ' :' | tr 'A-F' 'a-f')
+              echo "$v certificate: $SHA"
+              if [ "$SHA" != "$EXPECTED" ]; then
+                echo "certificate mismatch - refusing to hand this APK to the device job"
+                exit 1
+              fi
+            done
+            rm -f /tmp/ks.jks
+            cp $(ls app/build/outputs/apk/debug/*.apk | head -1) /tmp/apks/app-debug.apk
+            cp $(ls app/build/outputs/apk/androidTest/debug/*.apk | head -1) /tmp/apks/app-debug-androidTest.apk
+            sha256sum /tmp/apks/*.apk
+            ls -l /tmp/apks
+
+      - persist_to_workspace:
+          root: /tmp/apks
+          paths:
+            - "*.apk"
+
+      - save_cache:
+          when: always
+          key: gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+
+      - store_artifacts:
+          path: /tmp/apks
+          destination: apks
+
+  # The emulator job is the expensive one: machine large is 20 credits a
+  # minute and the job takes about twenty-five. It runs when a person asks for
+  # it, not on every commit - approve this step in the CircleCI UI (or with the
+  # approvals API) to run it. Unit tests still run on every push.
+  hold-device:
+    type: approval
+
+  # mod.38: the only place a real Android runtime exists on this plan. Machine
+  # executor with the Android image (a docker executor cannot host an emulator),
+  # plain x86_64 API 30 image as CircleCI's own guidance recommends, and a
+  # large resource class because the emulator and Gradle share the box.
+  # mod.38: the only place a real Android runtime exists on this plan. Machine
+  # executor with the Android image (a docker executor cannot host an emulator),
+  # a plain x86_64 API 30 image as CircleCI's guidance recommends, and a large
+  # resource class because the emulator and Gradle share the box.
+  #
+  # The APKs are built BEFORE the emulator boots and the tests are run with
+  # `adb shell am instrument`, not with connectedDebugAndroidTest: the first
+  # attempt ran an eleven-minute Gradle build while the emulator was live and
+  # the emulator was gone by the time Gradle looked for it ("No connected
+  # devices").
+  # COST RULE (Ahmad, 2026-12-18): do NOT run this job routinely. It exists
+  # for the recurring trouble areas - the download engine, the thumbnail and
+  # channel-logo stores, database migrations, background/worker behaviour, and
+  # anything that has broken more than once. For everything else (strings,
+  # layout, small UI changes, settings text) run unit-tests only and say in
+  # the report that the device job was skipped and why. The emulator is about
+  # 12% of a pass (~68 credits); the build and unit tests are the other 88%.
+  device-tests:
+    machine:
+      image: android:default
+    resource_class: large
+    steps:
+      # No checkout and no Gradle: the APKs come from build-apks, so this job
+      # is only as long as the emulator work itself.
+      - attach_workspace:
+          at: /tmp/apks
+
+      # mod.38 cost: the Gradle build was 18.6 minutes of a 22-minute job, all of
+      # it repeated from scratch. ~/.gradle holds the dependency cache and the
+      # wrapper's own distribution; both survive between runs now.
+      # One step for the whole emulator lifetime. Started in one step and used
+      # in the next, the emulator was gone by the time adb looked for it
+      # ("device offline"): CircleCI does not keep a background process alive
+      # across steps. CircleCI's own orb runs the emulator and the tests in a
+      # single step for exactly this reason.
+      - run:
+          name: Emulator - install, run the tests, cut the network, launch the release
+          no_output_timeout: 40m
+          command: |
+            set -o pipefail
+            cd /tmp
+            SYSTEM_IMAGES="system-images;android-30;google_apis;x86_64"
+            echo no | sdkmanager "$SYSTEM_IMAGES" | tail -2
+            echo no | avdmanager --verbose create avd -n test -k "$SYSTEM_IMAGES" | tail -2
+            nohup emulator -avd test -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -delay-adb > /tmp/emulator.log 2>&1 &
+            circle-android wait-for-boot
+            echo "sdk: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+            adb devices
+            echo "--- emulator egress (information only) ---"
+            adb shell ping -c 1 -W 2 8.8.8.8 > /dev/null 2>&1 && echo "ping 8.8.8.8: ok" || echo "ping 8.8.8.8: failed"
+
+            echo "--- what build-apks handed over ---"
+            ls -l /tmp/apks
+            APP=/tmp/apks/app-debug.apk
+            TEST=/tmp/apks/app-debug-androidTest.apk
+            adb install -r -t "$APP"
+            adb install -r -t "$TEST"
+            adb shell am instrument -w -e class com.hhst.youtubelite.mod38.Mod38DeviceTest \
+              com.hhst.litube.debug.test/com.hhst.youtubelite.ContentTestRunner | tee /tmp/instrument.log
+            grep -q "OK (5 tests)" /tmp/instrument.log
+
+            echo "=== mod.40: the three restart fixes, the avatar migration and the storage rows ==="
+            adb shell am instrument -w -e class com.hhst.youtubelite.mod40.Mod40DeviceTest,com.hhst.youtubelite.mod40.Mod40MigrationTest,com.hhst.youtubelite.mod40.Mod40SettingsTest \
+              com.hhst.litube.debug.test/com.hhst.youtubelite.ContentTestRunner | tee /tmp/mod40.log
+            grep -q "OK (7 tests)" /tmp/mod40.log
+            # The Settings screenshot the compose test leaves in app storage.
+            # PKG is only set further down for the release section, so name the
+            # package under test here - an empty $PKG pulled nothing last time.
+            # run-as reads the app's internal files; adb shell cannot read
+            # /sdcard/Android/data on API 30 (Permission denied).
+            adb exec-out run-as com.hhst.litube.debug cat files/mod40-settings.png > /tmp/settings.png || true
+            ls -l /tmp/settings.png || true
+
+            echo "=== mod.42: a server that refuses or fails to describe the byte range ==="
+            adb shell am instrument -w -e class com.hhst.youtubelite.mod42.Mod42RangeTest \
+              com.hhst.litube.debug.test/com.hhst.youtubelite.ContentTestRunner | tee /tmp/mod42.log
+            grep -q "OK (6 tests)" /tmp/mod42.log
+
+            echo "=== cutting the network ==="
+            adb shell svc wifi disable || true
+            adb shell svc data disable || true
+            adb shell settings put global airplane_mode_on 1 || true
+            adb shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true || true
+            sleep 5
+            echo "--- connectivity with the network off ---"
+            adb shell dumpsys connectivity | grep -iE "Active default network" | head -3 || true
+            adb shell ping -c 1 -W 2 8.8.8.8 > /dev/null 2>&1 && echo "STILL ONLINE" || echo "offline (ping failed, as expected)"
+            adb shell am instrument -w -e class com.hhst.youtubelite.mod38.Mod38OfflineTest \
+              com.hhst.litube.debug.test/com.hhst.youtubelite.ContentTestRunner | tee /tmp/offline.log
+            grep -q "OK (1 test)" /tmp/offline.log
+            echo "--- what the tests printed about the network ---"
+            adb logcat -d -s System.out:V | grep -a "mod38 probe" || echo "(no probe lines)"
+
+            echo "=== release APK ==="
+            adb shell svc wifi enable || true
+            adb shell settings put global airplane_mode_on 0 || true
+            APK=/tmp/apks/litube-arm64.apk
+            echo "apk: $APK"
+            BT="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+            if [ -x "$BT/apksigner" ]; then
+              "$BT/apksigner" verify --print-certs "$APK" | sed -n '1,3p'
+            fi
+            echo "installing the signed release APK - the same file the release carries"
+            adb install -r "$APK"
+            PKG=com.hhst.litube
+            echo "launching package: $PKG"
+            adb shell am start -n "$PKG/com.hhst.youtubelite.home.HomeActivity"
+            sleep 12
+            echo "--- focus ---"; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | head -3
+            echo "--- pid ---"; adb shell pidof "$PKG" || true
+            echo "--- crashes ---"; adb logcat -d -s AndroidRuntime:E | tail -20
+            adb exec-out screencap -p > /tmp/launch.png
+            ls -l /tmp/launch.png
+
+      # Distinct destinations: three artifacts stored under the same
+      # destination collapse into one entry and only the last survives, which
+      # is how the screenshot from job 92 turned out to be offline.log.
+      - store_artifacts:
+          path: /tmp/launch.png
+          destination: device-launch
+      - store_artifacts:
+          path: /tmp/instrument.log
+          destination: device-instrument
+      - store_artifacts:
+          path: /tmp/offline.log
+          destination: device-offline
+      - store_artifacts:
+          path: /tmp/mod40.log
+          destination: device-mod40
+      - store_artifacts:
+          path: /tmp/settings.png
+          destination: device-settings
+      - store_artifacts:
+          path: /tmp/mod42.log
+          destination: device-mod42
+
+  build-release:
+    docker:
+      # JDK 17 on purpose: JDK 21 fails on jmod / JdkImageTransform for this project.
+      - image: cimg/openjdk:17.0
+    resource_class: large
+    steps:
+      - checkout
+
+      # mod.38 cost: the Gradle build was 18.6 minutes of a 22-minute job, all of
+      # it repeated from scratch. ~/.gradle holds the dependency cache and the
+      # wrapper's own distribution; both survive between runs now.
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+            - gradle-v1-{{ .Branch }}-
+            - gradle-v1-
+
+      - run:
+          name: Install Android SDK (platform 36, build-tools 36)
+          # The downloads below print nothing until they finish (progress bars are
+          # buffered when stdout is not a TTY), so the default 10-minute silence
+          # timeout kills the step. Give it room.
+          no_output_timeout: 30m
+          command: |
+            echo "installing Android SDK"
+            set -euo pipefail
+            curl -fsSL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            sudo mkdir -p /opt/android-sdk/cmdline-tools
+            sudo unzip -q /tmp/cmdline.zip -d /opt/android-sdk/cmdline-tools
+            sudo mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+            export ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
+            # `sdkmanager --licenses` prompts on stdin and hangs on a non-TTY runner
+            # (that is what killed the 16:08 run), so accept the licences by writing
+            # the licence files sdkmanager itself would create.
+            sudo chown -R "$(id -u):$(id -g)" /opt/android-sdk
+            mkdir -p "$ANDROID_HOME/licenses"
+            printf '%s\n' \
+              8933bad161af4178b1185d1a37fbf41ea5269c55 \
+              d56f5187479451eabf01fb78af6dfcb131a6481e \
+              24333f8a63b6825ea9c5514f83c2829b004d1fee > "$ANDROID_HOME/licenses/android-sdk-license"
+            printf '%s\n' 84831b9409646a918e30573bab4c9c91346d8abd > "$ANDROID_HOME/licenses/android-sdk-preview-license"
+            printf '%s\n' 601085b94cd77f0b54ff86406957099ebe79c4d6 > "$ANDROID_HOME/licenses/android-googletv-license"
+            echo "downloading platform-tools, android-36, build-tools 36"
+            /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$ANDROID_HOME \
+              --verbose "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            echo "Android SDK ready"
+            echo 'export ANDROID_HOME=/opt/android-sdk' >> "$BASH_ENV"
+            echo 'export ANDROID_SDK_ROOT=/opt/android-sdk' >> "$BASH_ENV"
+
+      - run:
+          name: Lay this repo's app over the upstream source
+          command: |
+            set -euo pipefail
+            mkdir -p /tmp/src
+            curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+            tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+            cp -r "$CIRCLE_WORKING_DIRECTORY/android/app/." /tmp/src/app/
+            echo "sdk.dir=$ANDROID_HOME" > /tmp/src/local.properties
+            chmod +x /tmp/src/gradlew
+            grep -n 'versionCode\|versionName' /tmp/src/app/build.gradle.kts | head -3
+
+      - run:
+          name: Build release APKs
+          no_output_timeout: 40m
+          command: |
+            set -o pipefail
+            cd /tmp/src
+            ./gradlew :app:assembleRelease --build-cache --no-daemon --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" --max-workers=2 \
+              -x lintVitalRelease 2>&1 | tail -40
+
+      - run:
+          name: Sign with the December key and verify the certificate
+          command: |
+            set -euo pipefail
+            cd /tmp/src
+            BT="$ANDROID_HOME/build-tools/36.0.0"
+            U=$(ls app/build/outputs/apk/release/*.apk | head -1)
+            mkdir -p out
+            cp "$U" /tmp/universal-unsigned.apk
+            cp "$U" /tmp/arm64-unsigned.apk
+            zip -q -d /tmp/arm64-unsigned.apk "lib/armeabi-v7a/*" "lib/x86/*" "lib/x86_64/*" || true
+            printf '%s' "$KS_B64" | base64 -d > /tmp/ks.jks
+            ALIAS="${KS_KEY_ALIAS:-litube}"
+            EXPECTED=6bebfc3e8c9527d11344593c3318813f29142cca63fb9dd995b8bdc2ff753b9e
+            for v in universal arm64; do
+              "$BT/zipalign" -f 4 "/tmp/$v-unsigned.apk" "/tmp/$v-aligned.apk"
+              "$BT/apksigner" sign --ks /tmp/ks.jks --ks-key-alias "$ALIAS" \
+                --ks-pass env:KS_STORE_PASS --key-pass env:KS_KEY_PASS \
+                --out "out/litube-$v.apk" "/tmp/$v-aligned.apk"
+              SHA=$("$BT/apksigner" verify --print-certs "out/litube-$v.apk" \
+                    | sed -n 's/.*certificate SHA-256 digest: *//p' | head -1 | tr -d ' :' | tr 'A-F' 'a-f')
+              echo "$v certificate: $SHA"
+              if [ "$SHA" != "$EXPECTED" ]; then
+                echo "certificate mismatch — refusing to publish"
+                exit 1
+              fi
+            done
+            "$BT/aapt2" dump badging out/litube-arm64.apk | grep -E "^package:|native-code" || true
+            sha256sum out/*.apk
+            rm -f /tmp/ks.jks
+
+      - run:
+          name: Create or update the GitHub release and attach the APKs
+          command: |
+            set -euo pipefail
+            cd /tmp/src
+            TAG="<< pipeline.parameters.release_tag >>"
+            if [ "<< pipeline.parameters.publish >>" != "true" ]; then
+              echo "publish=false — build only"
+              exit 0
+            fi
+            REL="https://api.github.com/repos/ahmad6786/litube/releases"
+            api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+            # GitHub puts the tag on the DEFAULT BRANCH's head when a release
+            # names a tag that does not exist yet. That is how v4.0.0-mod.38 and
+            # v4.0.0-mod.39 both ended up pointing at 39d97e4 on main instead of
+            # the commit that was built. Create or move the tag onto the commit
+            # this pipeline checked out, before the release looks for it.
+            REF="https://api.github.com/repos/ahmad6786/litube/git/refs/tags/$TAG"
+            SHA="$CIRCLE_SHA1"
+            if api "$REF" > /dev/null 2>&1; then
+              api -X PATCH -H "Content-Type: application/json" -d "{\"sha\":\"$SHA\",\"force\":true}" "$REF" > /dev/null
+              echo "tag $TAG moved to $SHA"
+            else
+              api -X POST -H "Content-Type: application/json" \
+                -d "{\"ref\":\"refs/tags/$TAG\",\"sha\":\"$SHA\"}" \
+                https://api.github.com/repos/ahmad6786/litube/git/refs > /dev/null
+              echo "tag $TAG created at $SHA"
+            fi
+            if ! api "$REL/tags/$TAG" > /tmp/rel.json 2>/dev/null; then
+              BODY=$(printf '{"tag_name":"%s","name":"LiTube %s","body":"LiTube %s"}' "$TAG" "$TAG" "$TAG")
+              api -X POST -H "Content-Type: application/json" --data "$BODY" "$REL" > /tmp/rel.json
+              echo "release $TAG created"
+            else
+              echo "release $TAG already exists — replacing its APKs"
+            fi
+            REL_ID=$(jq -r '.id' /tmp/rel.json)
+            for v in arm64 universal; do
+              OLD=$(jq -r --arg n "litube-$v.apk" '(.assets // [])[] | select(.name == $n) | .id' /tmp/rel.json | head -1)
+              if [ -n "$OLD" ]; then
+                api -X DELETE "https://api.github.com/repos/ahmad6786/litube/releases/assets/$OLD" > /dev/null || true
+              fi
+              # Upload must be a raw body addressed by release id. Multipart is NOT
+              # parsed: the endpoint stores the whole envelope (boundary, part
+              # headers and all) as the asset, which is an APK Android cannot parse.
+              # The /releases/tags/<tag>/assets form answers 422 "Bad Size" too.
+              curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary "@out/litube-$v.apk" \
+                "https://uploads.github.com/repos/ahmad6786/litube/releases/$REL_ID/assets?name=litube-$v.apk" \
+                > /tmp/asset-$v.json
+              if [ -z "$(jq -r '.id // empty' /tmp/asset-$v.json)" ]; then
+                echo "upload of litube-$v.apk failed: $(cat /tmp/asset-$v.json)"
+                exit 1
+              fi
+              # Read the asset back and compare it byte for byte with what we built:
+              # an upload that stores something other than the APK must never pass.
+              curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+                "https://api.github.com/repos/ahmad6786/litube/releases/assets/$(jq -r '.id' /tmp/asset-$v.json)" \
+                -o "/tmp/readback-$v.apk"
+              if ! cmp -s "out/litube-$v.apk" "/tmp/readback-$v.apk"; then
+                echo "readback of litube-$v.apk does not match the built APK"
+                exit 1
+              fi
+              echo "uploaded litube-$v.apk (readback verified)"
+            done
+            api "$REL/tags/$TAG" > /tmp/rel.json
+            jq -r '.html_url, (.assets[] | "\(.name) \(.size)")' /tmp/rel.json
+
+      - save_cache:
+          when: always
+          key: gradle-v1-{{ .Branch }}-{{ checksum "android/app/build.gradle.kts" }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+
+      - store_artifacts:
+          path: /tmp/src/out
+          destination: litube-apks
+
+workflows:
+  # Nothing runs on a plain push: the pipeline stops here and waits for a
+  # person to approve it (CircleCI UI, or the approvals API). A push can
+  # therefore never build, sign or publish a release by itself.
+  build-and-publish:
+    jobs:
+      # Tests need no approval: they build nothing and publish nothing.
+      - unit-tests
+      - hold-device:
+          type: approval
+      - build-apks:
+          requires:
+            - hold-device
+      - device-tests:
+          requires:
+            - hold-device
+            - build-apks
+      - hold:
+          type: approval
+      - build-release:
+          requires:
+            - hold

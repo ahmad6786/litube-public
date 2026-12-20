@@ -1,0 +1,98 @@
+name: build-apk-from-source
+# Builds the LiTube mod from the changed source files stored in this repo
+# under litube-mod/app/ (plain UTF-8 text) instead of overlay.zip (binary).
+# Triggered automatically when those files (or this workflow) are pushed.
+# Does NOT replace build.yml, which still builds from overlay.zip on demand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'litube-mod/**'
+      - '.github/workflows/build-from-source.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Clean LiTube v4.0.0 plus source files
+        run: |
+          mkdir -p /tmp/out /tmp/src
+          # Upstream HydeYYHH/Litube rewrote its history twice on
+          # 2026-12-02: 62a9e01, then cfbc3fe5, were both dropped from
+          # every ref, so a plain clone contains neither — and `git
+          # fetch origin <sha>` is refused ("couldn't find remote
+          # ref", runs 46830184704 and 46844880919 / 46845581429).
+          # The commit object still exists, so download its tarball
+          # via codeload (verified tree cd53cdb4 = identical to
+          # 62a9e01). No .git here, so base-commit/changed are
+          # recorded directly instead of via git log / git status.
+          curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+          tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+          cd /tmp/src
+          echo cfbc3fe5 | tee /tmp/out/base-commit.txt
+          cp -r "$GITHUB_WORKSPACE/litube-mod/app/." app/
+          find "$GITHUB_WORKSPACE/litube-mod" -type f | sort | tee /tmp/out/changed.txt
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build release
+        id: build
+        run: |
+          cd /tmp/src
+          set -o pipefail
+          chmod +x gradlew; ./gradlew :app:assembleRelease --no-daemon --console=plain --stacktrace 2>&1 | tee /tmp/out/build.log | tail -60
+      - name: Sign
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          cd /tmp/src
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "Signing with the repo's keystore (KS_B64 secret)."
+            echo "$KS_B64" | base64 -d > $RUNNER_TEMP/ks.jks
+          else
+            echo "No KS_B64/KS_PASS secrets - generating a fresh release keystore (fresh install required; do not update from an APK signed with another key)."
+            export KS_PASS=litube-mod
+            keytool -genkeypair -keystore $RUNNER_TEMP/ks.jks -alias litube \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+              -dname "CN=LiTube Mod, OU=LiTube Mod, O=LiTube Mod, L=Unknown, ST=Unknown, C=EG"
+          fi
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          U=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          $BT/zipalign -f 4 "$U" /tmp/aligned.apk
+          $BT/apksigner sign --ks $RUNNER_TEMP/ks.jks --ks-key-alias litube --ks-pass env:KS_PASS --key-pass env:KS_PASS --out /tmp/out/litube-mod.apk /tmp/aligned.apk
+          $BT/apksigner verify --print-certs /tmp/out/litube-mod.apk | tee /tmp/out/cert.txt
+          ls -l /tmp/out/litube-mod.apk
+          sha256sum /tmp/out/litube-mod.apk | tee /tmp/out/sha.txt
+      - name: Compute next release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NEXT=$(gh release list --limit 100 --json tagName --jq '[.[] | .tagName | select(test("^v4\\.0\\.0-mod\\.[0-9]+$")) | sub("^v4\\.0\\.0-mod\\."; "") | tonumber] | (max // 0) + 1')
+          if [ "$NEXT" -eq 4 ]; then NEXT=5; fi
+          echo "tag=v4.0.0-mod.$NEXT" >> "$GITHUB_OUTPUT"
+          echo "Next release tag is v4.0.0-mod.$NEXT"
+      - name: GitHub Release (private repo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.tag.outputs.tag }}" /tmp/out/litube-mod.apk --title "LiTube mod ${{ steps.tag.outputs.tag }}" --notes "LiTube v4.0.0 (62a9e01) plus Subscriptions additions: sections, All-time window, top section filter. Signed with the repo's own key."
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            /tmp/out/build.log
+            /tmp/out/base-commit.txt
+            /tmp/out/changed.txt
+            /tmp/out/cert.txt
+            /tmp/out/sha.txt
+          if-no-files-found: warn

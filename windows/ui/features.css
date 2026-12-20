@@ -1,0 +1,142 @@
+/* Order-2 features (Atlas). Loaded after styles.css; everything here is
+   additive and scoped to the new UI or the opt-in amoled/accent. */
+
+:root { --accent: #ff0000; }
+
+/* #17 accent colour: primary buttons, progress, brand mark, active tab.
+   Default --accent is the classic red, so nothing changes until the
+   user picks a colour. */
+button:not(.ghost):not(.mini):not(.chip) { background: var(--accent); }
+button:not(.ghost):not(.mini):not(.chip):hover { filter: brightness(0.85); background: var(--accent); }
+.brand .play-mark { color: var(--accent); }
+.card .prog > div, .dl-bar > div { background: var(--accent); }
+#seekbar-fill { background: var(--accent); }
+body.glass button:not(.ghost):not(.mini):not(.chip) { background: var(--accent); }
+
+/* #17 pure-black AMOLED theme (alongside light/dark + glass) */
+body.amoled { background: #000; color: #f1f1f1; }
+body.amoled header, body.amoled .card, body.amoled .subs-block,
+body.amoled .dl-group, body.amoled .dl-row, body.amoled .channel-chip,
+body.amoled .pl-card, body.amoled .pl-row, body.amoled .comment,
+body.amoled .tabs button, body.amoled button.ghost, body.amoled button.mini,
+body.amoled button.chip {
+  background: #000; border-color: #222; color: #f1f1f1;
+}
+body.amoled .tabs button.active { background: #f1f1f1; color: #000; }
+body.amoled input[type="text"], body.amoled input[type="date"],
+body.amoled input[type="number"], body.amoled select, body.amoled textarea {
+  background: #000; border-color: #333; color: #f1f1f1;
+}
+body.amoled.glass {
+  --glass-panel: rgba(0, 0, 0, 0.85);
+  --glass-panel-strong: rgba(0, 0, 0, 0.92);
+  --glass-control: rgba(10, 10, 10, 0.85);
+  --glass-input: rgba(0, 0, 0, 0.8);
+}
+
+/* Player wrap + subtitle overlay (#2) + skip notice (#1) */
+.player-wrap { position: relative; }
+.player-wrap video { display: block; }
+#subtitle-overlay {
+  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
+  max-width: 90%; text-align: center; pointer-events: none; z-index: 3;
+  background: rgba(0, 0, 0, 0.72); border-radius: 8px; padding: 4px 14px;
+  font-weight: 600; line-height: 1.5; white-space: pre-line;
+}
+#skip-notice {
+  position: absolute; top: 14px; inset-inline-start: 14px; z-index: 3;
+  background: rgba(0, 0, 0, 0.82); color: #fff; border-radius: 20px;
+  padding: 7px 16px; font-size: 14px;
+}
+#skip-notice button { padding: 2px 12px; font-size: 13px; margin-inline-start: 8px; }
+
+/* Custom seekbar: chapters (#5) + thumbnail preview (#11) */
+#seekbar-wrap { margin-top: 10px; }
+#seekbar {
+  position: relative; height: 10px; background: #333; border-radius: 5px;
+  cursor: pointer; direction: ltr;
+}
+#seekbar-fill {
+  position: absolute; top: 0; left: 0; height: 100%; width: 0;
+  border-radius: 5px; pointer-events: none;
+}
+#seekbar-chapters { position: absolute; inset: 0; pointer-events: none; }
+#seekbar-chapters .chapter-mark {
+  position: absolute; top: 0; width: 3px; height: 100%;
+  background: rgba(255, 255, 255, 0.85); border-radius: 2px;
+}
+#seekbar-preview {
+  position: absolute; bottom: 18px; transform: translateX(-50%);
+  width: 168px; pointer-events: none; z-index: 4; text-align: center;
+}
+#seekbar-preview-img {
+  width: 168px; height: 95px; border-radius: 8px; border: 2px solid #555;
+  background-color: #000; background-repeat: no-repeat; background-size: cover;
+  background-position: center;
+}
+#seekbar-preview-label {
+  display: inline-block; margin-top: 4px; background: rgba(0, 0, 0, 0.85);
+  color: #fff; font-size: 12px; border-radius: 4px; padding: 2px 8px;
+  direction: rtl;
+}
+.seekbar-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px;
+}
+#chapters-list, #transcript-panel {
+  margin-top: 10px; border: 1px solid #333; border-radius: 12px; padding: 10px 14px;
+  max-height: 320px; overflow-y: auto;
+}
+body.light #chapters-list, body.light #transcript-panel { border-color: #ddd; }
+.chapter-row, .transcript-row {
+  display: flex; gap: 12px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
+  align-items: baseline;
+}
+.chapter-row:hover, .transcript-row:hover { background: rgba(128, 128, 128, 0.18); }
+.chapter-row.active, .transcript-row.active { background: rgba(128, 128, 128, 0.3); font-weight: 600; }
+.chapter-time, .transcript-time { color: var(--accent); font-size: 13px; white-space: nowrap; direction: ltr; }
+#transcript-search, #history-search {
+  width: 100%; max-width: 480px; background: #121212; border: 1px solid #444;
+  color: #f1f1f1; border-radius: 20px; padding: 9px 16px; font-size: 15px; outline: none;
+}
+body.light #transcript-search, body.light #history-search {
+  background: #fff; color: #0f0f0f; border-color: #ccc;
+}
+#transcript-search { margin-bottom: 8px; }
+.transcript-row mark { background: #facc15; color: #000; border-radius: 3px; }
+
+/* History (#27) + own playlists (#28) rows */
+.history-row, .myplaylist-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border: 1px solid #333; border-radius: 12px; margin-bottom: 10px; cursor: pointer;
+}
+body.light .history-row, body.light .myplaylist-row { border-color: #ddd; }
+.history-row img, .myplaylist-row img {
+  width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px;
+}
+.history-info, .myplaylist-info { flex: 1; min-width: 0; }
+.history-title, .myplaylist-name { font-weight: 600; }
+.history-meta, .myplaylist-meta { color: #aaa; font-size: 13px; margin-top: 4px; }
+.row-actions { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+
+/* Features settings page */
+.o2-feature { border-top: 1px solid #333; padding: 12px 0 4px; }
+body.light .o2-feature { border-top-color: #ddd; }
+.o2-feature h4 { margin: 0 0 8px; font-size: 16px; }
+.o2-feature .chk { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+.o2-cats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0; }
+.o2-note { color: #aaa; font-size: 13px; margin: 4px 0 8px; }
+body.light .o2-note { color: #555; }
+
+/* Paste/drag link dialog (#32) + drop highlight */
+#link-dialog {
+  position: fixed; inset: 0; z-index: 50; display: flex;
+  align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6);
+}
+#link-dialog.hidden { display: none !important; }
+.link-dialog-box {
+  background: #212121; color: #f1f1f1; border: 1px solid #444; border-radius: 16px;
+  padding: 20px 24px; max-width: 520px; width: calc(100% - 40px);
+}
+body.light .link-dialog-box { background: #fff; color: #0f0f0f; border-color: #ccc; }
+.link-dialog-box img { width: 100%; border-radius: 10px; margin-bottom: 10px; }
+body.o2-dragging { outline: 4px dashed var(--accent); outline-offset: -8px; }

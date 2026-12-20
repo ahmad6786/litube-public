@@ -1,0 +1,135 @@
+# LiTube — Codemagic build (بديل احتياطي لما رصيد CircleCI يخلص)
+#
+# نفس خطوات .circleci/config.yml بالظبط: اختبارات الوحدة الأول، وبعدها
+# APK arm64 (وuniversal) موقّع بنفس مفتاح ديسمبر 2026، وفحص بصمة التوقيع،
+# وحفظ الـAPK وملف sha256 كـartifacts للتنزيل. النشر على GitHub Release
+# بيحصل بعد البناء من عندنا، مش من Codemagic، فمش محتاج GH_TOKEN هنا.
+#
+# الماكينة mac_mini_m2 قصدًا: دي اللي عليها الدقايق المجانية في الخطة
+# الشخصية (250 دقيقة شهريًا من 16 ديسمبر 2026)، وLinux بفلوس من أول دقيقة.
+# السكربتات مكتوبة تشتغل على macOS (مفيش sha256sum ولا base64 -d بتاع GNU).
+#
+# الأسرار المطلوبة في Codemagic في مجموعة اسمها litube_signing
+# (نفس أسماء CircleCI بالحرف):
+#   KS_B64          ملف مفتاح التوقيع متحول base64
+#   KS_STORE_PASS   كلمة سر مخزن المفتاح
+#   KS_KEY_ALIAS    اسم المفتاح جوّه المخزن (litube)
+#   KS_KEY_PASS     كلمة سر المفتاح
+# (App settings ← Environment variables ← اعمل مجموعة litube_signing
+#  وحط الأربعة فيها وعلّم عليهم Secret)
+#
+# البناء يدوي بس: مفيش triggering، فالدفع على GitHub مش هيشغّل حاجة.
+# كل مرة من Start new build واختار فرع mod46-surgical.
+workflows:
+  litube-android:
+    name: LiTube Android APK
+    max_build_duration: 90
+    instance_type: mac_mini_m2
+    environment:
+      java: 17
+      groups:
+        - litube_signing
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+    scripts:
+      - name: Check signing secrets are present (names only, no values)
+        script: |
+          set -eu
+          missing=""
+          for v in KS_B64 KS_STORE_PASS KS_KEY_ALIAS KS_KEY_PASS; do
+            eval "val=\${$v:-}"
+            if [ -z "$val" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "Missing signing secrets:$missing"
+            echo "Add them in App settings > Environment variables, group litube_signing, marked Secret."
+            exit 1
+          fi
+          echo "All signing secrets present."
+          java -version
+
+      - name: Install Android SDK platform 36 and build-tools 36
+        script: |
+          set -eu
+          export ANDROID_HOME="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER=""
+          for c in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                   "$ANDROID_HOME/tools/bin/sdkmanager" \
+                   "$(command -v sdkmanager || true)"; do
+            if [ -n "$c" ] && [ -x "$c" ]; then SDKMANAGER="$c"; break; fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME"
+            ls "$ANDROID_HOME" || true
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$CM_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$CM_ENV"
+          echo "Android SDK ready"
+
+      - name: Lay this repo's app over the upstream source
+        script: |
+          set -eu
+          mkdir -p /tmp/src
+          curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+          tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+          cp -r "$CM_BUILD_DIR/android/app/." /tmp/src/app/
+          echo "sdk.dir=$ANDROID_HOME" > /tmp/src/local.properties
+          chmod +x /tmp/src/gradlew
+          grep -n 'versionCode\|versionName' /tmp/src/app/build.gradle.kts | head -3
+
+      - name: Run the JVM unit tests
+        script: |
+          set -o pipefail
+          cd /tmp/src
+          ./gradlew :app:testDebugUnitTest --build-cache --no-daemon --console=plain \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" --max-workers=2 2>&1 | tail -60
+
+      - name: Build release APK
+        script: |
+          set -o pipefail
+          cd /tmp/src
+          ./gradlew :app:assembleRelease --build-cache --no-daemon --console=plain \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" --max-workers=2 \
+            -x lintVitalRelease 2>&1 | tail -40
+          ls -l app/build/outputs/apk/release/
+
+      - name: Sign with the December key and verify the certificate
+        script: |
+          set -eu
+          cd /tmp/src
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          U=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          mkdir -p "$CM_BUILD_DIR/out"
+          cp "$U" /tmp/universal-unsigned.apk
+          cp "$U" /tmp/arm64-unsigned.apk
+          zip -q -d /tmp/arm64-unsigned.apk "lib/armeabi-v7a/*" "lib/x86/*" "lib/x86_64/*" || true
+          python3 -c "import base64,os;open('/tmp/ks.jks','wb').write(base64.b64decode(os.environ['KS_B64']))"
+          ALIAS="${KS_KEY_ALIAS:-litube}"
+          EXPECTED=6bebfc3e8c9527d11344593c3318813f29142cca63fb9dd995b8bdc2ff753b9e
+          for v in universal arm64; do
+            "$BT/zipalign" -f 4 "/tmp/$v-unsigned.apk" "/tmp/$v-aligned.apk"
+            "$BT/apksigner" sign --ks /tmp/ks.jks --ks-key-alias "$ALIAS" \
+              --ks-pass env:KS_STORE_PASS --key-pass env:KS_KEY_PASS \
+              --out "$CM_BUILD_DIR/out/litube-$v.apk" "/tmp/$v-aligned.apk"
+            SHA=$("$BT/apksigner" verify --print-certs "$CM_BUILD_DIR/out/litube-$v.apk" \
+                  | sed -n 's/.*certificate SHA-256 digest: *//p' | head -1 | tr -d ' :' | tr 'A-F' 'a-f')
+            echo "$v certificate: $SHA"
+            if [ "$SHA" != "$EXPECTED" ]; then
+              echo "certificate mismatch - refusing to hand over this APK"
+              exit 1
+            fi
+          done
+          rm -f /tmp/ks.jks
+          "$BT/aapt2" dump badging "$CM_BUILD_DIR/out/litube-arm64.apk" | grep -E "^package:|native-code" || true
+          cd "$CM_BUILD_DIR/out"
+          shasum -a 256 *.apk | tee sha256.txt
+          ls -l
+    artifacts:
+      - out/*.apk
+      - out/sha256.txt

@@ -1,0 +1,138 @@
+name: android
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'وسم الإصدار (مثال: v4.0.0-mod.22). سيبه فاضي لو عايز بناء بس من غير إصدار.'
+        required: false
+        default: ''
+      expected_cert_sha256:
+        description: 'بصمة شهادة التوقيع المتوقعة (SHA-256). سيبها فاضية تاخد بصمة المفتاح المعتمد.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # شهادة مفتاح التوقيع المعتمد: مفتاح ديسمبر ٢٠٢٦ (اللي mod.22 و mod.23 متوقّعين بيه).
+      # رجعناه ١٤ ديسمبر ٢٠٢٦ بعد ما اتمسح من أسرار الريبو بالغلط، عشان التحديثات تنصّب فوق mod.23 من غير مسح.
+      EXPECTED_CERT: ${{ inputs.expected_cert_sha256 || '6bebfc3e8c9527d11344593c3318813f29142cca63fb9dd995b8bdc2ff753b9e' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: تأكد إن أسرار التوقيع موجودة
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+          KS_STORE_PASS: ${{ secrets.KS_STORE_PASS }}
+          KS_KEY_ALIAS: ${{ secrets.KS_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.KS_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KS_B64:-}" ] || [ -z "${KS_STORE_PASS:-}" ] || [ -z "${KS_KEY_ALIAS:-}" ] || [ -z "${KS_KEY_PASS:-}" ]; then
+            echo "::error::ناقص سر من أسرار التوقيع الأربعة في أسرار الريبو. مفيش بناء من غير توقيع."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: نزّل LiTube الأصلي وركّب التعديلات فوقه
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/src
+          # الريبو الأصلي مسح الـ commit من تاريخه، فالملف بيتنزّل من codeload بالـ SHA.
+          curl -fsSL https://codeload.github.com/HydeYYHH/Litube/legacy.tar.gz/cfbc3fe5 -o /tmp/base.tar.gz
+          tar -xzf /tmp/base.tar.gz -C /tmp/src --strip-components=1
+          cp -r "$GITHUB_WORKSPACE/android/app/." /tmp/src/app/
+          echo "base commit: cfbc3fe5"
+
+      - name: شغّل اختبارات الوحدة
+        run: |
+          set -o pipefail
+          cd /tmp/src
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain 2>&1 | tail -60
+
+      - name: ابنِ نسخة release
+        run: |
+          set -o pipefail
+          cd /tmp/src
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --console=plain 2>&1 | tail -40
+
+      - name: جهّز الملفين ووقّعهم وتأكد من الشهادة
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+          KS_STORE_PASS: ${{ secrets.KS_STORE_PASS }}
+          KS_KEY_ALIAS: ${{ secrets.KS_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.KS_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          cd /tmp/src
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          U=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$U" /tmp/universal-unsigned.apk
+          cp "$U" /tmp/arm64-unsigned.apk
+          # النسخة الصغيرة: نشيل مكتبات المعالجات التانية من نفس الملف، من غير إعادة ضغط أي حاجة.
+          zip -q -d /tmp/arm64-unsigned.apk "lib/armeabi-v7a/*" "lib/x86/*" "lib/x86_64/*" || true
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          EXPECTED=$(echo "$EXPECTED_CERT" | tr -d ':' | tr 'A-F' 'a-f')
+          for v in universal arm64; do
+            "$BT/zipalign" -f 4 "/tmp/$v-unsigned.apk" "/tmp/$v-aligned.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.jks" --ks-key-alias "$KS_KEY_ALIAS" \
+              --ks-pass env:KS_STORE_PASS --key-pass env:KS_KEY_PASS \
+              --out "$GITHUB_WORKSPACE/out/litube-$v.apk" "/tmp/$v-aligned.apk"
+            "$BT/apksigner" verify --print-certs "$GITHUB_WORKSPACE/out/litube-$v.apk" | tee "$GITHUB_WORKSPACE/out/cert-$v.txt"
+            SHA=$("$BT/apksigner" verify --print-certs "$GITHUB_WORKSPACE/out/litube-$v.apk" \
+                  | sed -n 's/.*certificate SHA-256 digest: *//p' | head -1 | tr -d ' :' | tr 'A-F' 'a-f')
+            echo "شهادة $v: $SHA"
+            echo "متوقعة:  $EXPECTED"
+            if [ "$SHA" != "$EXPECTED" ]; then
+              echo "::error::شهادة $v مش زي البصمة المعتمدة. مفيش إصدار."
+              exit 1
+            fi
+          done
+          echo "CERT_OK=yes" >> "$GITHUB_ENV"
+          {
+            echo "بصمة الشهادة: $EXPECTED"
+            echo "النتيجة: مطابقة للبصمة المعتمدة"
+          } > "$GITHUB_WORKSPACE/out/cert-check.txt"
+          ls -l "$GITHUB_WORKSPACE/out"
+
+      # The artifact is only a convenience: GitHub artifact storage is full
+      # on this account (quota hit 12 Dec), and that must never block the
+      # Release, which is the actual delivery.
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: android-apks
+          path: |
+            out/*.apk
+            out/cert-*.txt
+          if-no-files-found: error
+
+      - name: اعمل الإصدار
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          if [ "${CERT_OK:-no}" != "yes" ]; then
+            echo "::error::الشهادة ما اتأكدتش. مفيش إصدار."
+            exit 1
+          fi
+          gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 || \
+            gh release create "${{ inputs.release_tag }}" --title "LiTube ${{ inputs.release_tag }}" --notes-file .github/release-notes-ar.md
+          gh release upload "${{ inputs.release_tag }}" out/litube-arm64.apk out/litube-universal.apk --clobber

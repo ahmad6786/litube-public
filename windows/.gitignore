@@ -1,0 +1,4 @@
+/target
+**/target
+app/resources/yt-dlp.exe
+*.log

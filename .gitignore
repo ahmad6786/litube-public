@@ -1,0 +1,4 @@
+windows/target/
+**/target/
+windows/app/resources/*.exe
+*.log
