@@ -702,6 +702,7 @@ fun DownloadManagerScreen(
                     padding = padding,
                     onAction = ::handle,
                     metaByTask = metaByTask,
+                    onRemove = { item, mode -> removeWithTrash(item, mode) },
                 )
                 DownloadDest.Settings -> DownloadSettingsPane(
                     viewModel = viewModel,
@@ -1221,6 +1222,9 @@ private fun DownloadBatchPane(
     padding: PaddingValues,
     onAction: (DownloadItemUiState, DownloadRowAction) -> Unit,
     metaByTask: Map<String, com.hhst.youtubelite.downloader.additions.DownloadMeta> = emptyMap(),
+    onRemove: (DownloadItemUiState, RemoveMode) -> Unit = { item, mode ->
+        viewModel.remove(item.target(), mode)
+    },
 ) {
     val batchFlow = remember(viewModel, batchId) { viewModel.observeBatch(batchId).map(::LoadedBatch) }
     val loaded = key(batchId) { batchFlow.collectAsStateWithLifecycle<LoadedBatch?>(null).value }
@@ -1310,7 +1314,7 @@ private fun DownloadBatchPane(
         } else {
             SelectableDownloads(items,
                 onOpen = { onAction(it, DownloadRowAction.OPEN) }, onAction = onAction,
-                onRemove = { item, mode -> removeWithTrash(item, mode) })
+                onRemove = onRemove)
         }
     }
 
