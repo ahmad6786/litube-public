@@ -134,6 +134,11 @@ class SubscriptionsViewModel(
     /** Channel reads follow the account, not the chip: a feed refresh never invalidates them. */
     private var channelsGeneration = 0
     private var channelsReadAt: Long? = null
+    /** mod.60: last successful network feed load. Returning to the
+     *  screen (e.g. after starting a download) used to refetch the
+     *  whole window on every onResume, burning mobile data; now the
+     *  on-open refresh only runs when the feed is stale. */
+    private var feedLoadedAt: Long? = null
     private val feedContinuations = ContinuationHistory()
     private val channelContinuations = ContinuationHistory()
 
@@ -153,7 +158,10 @@ class SubscriptionsViewModel(
         // Mod.32: the logo pass is retried on every app open (Wi-Fi only, and
         // rate-limited), not only from the directory load it used to skip.
         maybeSyncChannelLogos()
-        if (extensionManager?.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.SUBS_REFRESH_ON_OPEN_ENABLED) != false
+        val feedFresh = _uiState.value.content is SubscriptionsContent.Feed &&
+            feedLoadedAt?.let { clock() - it in 0 until FEED_REFRESH_MIN_INTERVAL_MS } == true
+        if (!feedFresh &&
+            extensionManager?.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.SUBS_REFRESH_ON_OPEN_ENABLED) != false
             && scenario == SubscriptionsScenario.Content && signedIn) {
             refresh(SubscriptionsFilter.from(_uiState.value.selectedChip))
         }
@@ -1482,6 +1490,7 @@ class SubscriptionsViewModel(
                     else repository.channelSubscriptions(channel, filter)
                 if (request == generation) {
                     feedContinuations.clear()
+                    feedLoadedAt = clock()
                     downloadedIds = computeDownloadedIds(page.items)
                     writeCachedPage(page, channel?.channelId)
                     _uiState.update { state ->
@@ -1761,6 +1770,8 @@ class SubscriptionsViewModel(
     val menuKind: FeedMenuKind = FeedMenuKind.Video
 
     companion object {
+        /** mod.60: minimum gap between on-open feed refreshes. */
+        const val FEED_REFRESH_MIN_INTERVAL_MS = 30 * 60_000L
         private const val QUERY_KEY = "subscriptions_query"
         /** Extra pages an empty filtered feed may auto-fetch before it asks. */
         private const val MAX_EMPTY_AUTO_LOADS = 3
