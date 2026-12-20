@@ -78,6 +78,12 @@ class App : Application(), Configuration.Provider {
             extensionManager.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.SUBS_FOLLOWED_PLAYLIST_AUTODOWNLOAD_ENABLED))
         com.hhst.youtubelite.extension.SubsAutoBackupScheduler.apply(this,
             extensionManager.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.SUBS_AUTO_BACKUP_ENABLED))
+        // mod.64: same re-apply for the external-folder backup and the
+        // widget refresh; icon shortcuts are (re)published too, so a
+        // launcher that dropped them gets them back on next open.
+        com.hhst.youtubelite.extension.ExternalBackupScheduler.apply(this, extensionManager)
+        com.hhst.youtubelite.extension.HomeWidgetRefreshScheduler.apply(this, extensionManager)
+        com.hhst.youtubelite.extension.AppShortcuts.apply(this, extensionManager)
         // Atlas order #2 (18): auto-download on app open. Opt-in, off
         // by default; enqueues a one-time check gated by its own
         // network policy. No-op while the toggle is off.

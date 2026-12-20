@@ -867,6 +867,22 @@ private fun SubscriptionsFeed(content: SubscriptionsContent.Feed, width: Float,
             if (!state.continueWatchingEnabled) emptyList()
             else visibleItems.filter { it.progress != null && it.progress > 0f && it.id !in state.watchedIds }
         }
+        // mod.64 (39): keep the home-screen widget snapshot fresh from
+        // the same data this screen shows — first continue-watching
+        // video and the unwatched count. No network here; the widget
+        // refreshes on its own setting.
+        val widgetContext = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.runtime.LaunchedEffect(continueWatching, visibleItems, state.watchedIds) {
+            if (visibleItems.isNotEmpty()) {
+                val first = continueWatching.firstOrNull()
+                com.hhst.youtubelite.extension.HomeWidgetSnapshot.save(
+                    widgetContext,
+                    first?.id.orEmpty(),
+                    first?.title.orEmpty(),
+                    visibleItems.count { it.id !in state.watchedIds && it.id !in state.hiddenVideoIds },
+                )
+            }
+        }
         if (continueWatching.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 AppText(stringResource(R.string.subs_continue_watching),

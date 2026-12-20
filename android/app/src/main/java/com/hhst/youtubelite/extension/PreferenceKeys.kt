@@ -173,6 +173,39 @@ object PreferenceKeys {
     /** Suggestion 43 stored layout string; see PlayerButtonLayout. */
     const val PLAYER_BUTTON_LAYOUT = "player_button_layout"
 
+    // --- mod.64 third approved batch (suggestions 36, 37, 38, 39, 40) ---
+    /** Suggestion 36: scheduled backup into a folder the user picks
+     *  outside the app (SAF); boolean toggle, default OFF until a
+     *  folder is chosen and Ahmad turns it on. The older Downloads
+     *  auto backup above is untouched. */
+    const val BACKUP_EXTERNAL_ENABLED = "backup_external_enabled"
+    /** Suggestion 36 period; Long index. 0 = daily (default), 1 = every 3 days, 2 = weekly. */
+    const val BACKUP_EXTERNAL_PERIOD = "backup_external_period"
+    /** Suggestion 36 copies kept in the chosen folder; Long count, default 3. */
+    const val BACKUP_EXTERNAL_KEEP = "backup_external_keep"
+    /** Suggestion 36 chosen folder (SAF tree uri string); "" = none chosen yet. */
+    const val BACKUP_EXTERNAL_FOLDER = "backup_external_folder"
+    /** Suggestion 37: preview a backup before restoring it (date,
+     *  counts, what changes, partial restore, snapshot of the current
+     *  state first); boolean toggle, default on. Off = the old plain
+     *  confirm dialog. */
+    const val BACKUP_PREVIEW_ENABLED = "backup_preview_enabled"
+    /** Suggestion 38: import subscriptions from an OPML file;
+     *  boolean toggle, default on (the row only acts when tapped). */
+    const val OPML_IMPORT_ENABLED = "opml_import_enabled"
+    /** Suggestion 39: home-screen widget (continue watching + new
+     *  count); boolean toggle, default on — nothing runs until the
+     *  widget is actually placed on the home screen. */
+    const val HOME_WIDGET_ENABLED = "home_widget_enabled"
+    /** Suggestion 39 widget refresh network policy, its own setting;
+     *  Long. 0 = manual only (default), 1 = Wi-Fi only, 2 = any network. */
+    const val HOME_WIDGET_NETWORK = "home_widget_network"
+    /** Suggestion 40: long-press shortcuts on the app icon; boolean
+     *  toggle, default on. Turning it off removes them all. */
+    const val APP_SHORTCUTS_ENABLED = "app_shortcuts_enabled"
+    /** Suggestion 40 which shortcuts show; comma list, see AppShortcuts. */
+    const val APP_SHORTCUTS_SELECTION = "app_shortcuts_selection"
+
     /** Legacy master switch; only used to seed [GESTURE_KEYS]. */
     const val ENABLE_PLAYER_GESTURES = "enable_player_gestures"
 
@@ -257,6 +290,11 @@ object PreferenceKeys {
         PLAYER_FRAME_STEP_ENABLED to true,
         PLAYER_AMBIENT_GLOW_ENABLED to false,
         PLAYER_BUTTON_LAYOUT_ENABLED to true,
+        BACKUP_EXTERNAL_ENABLED to false,
+        BACKUP_PREVIEW_ENABLED to true,
+        OPML_IMPORT_ENABLED to true,
+        HOME_WIDGET_ENABLED to true,
+        APP_SHORTCUTS_ENABLED to true,
         SUBS_PROGRESS_ENABLED to true,
         SUBS_UNWATCHED_COUNT_ENABLED to true,
         ENABLE_SHOW_LIKES to true,

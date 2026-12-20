@@ -94,6 +94,20 @@ class SettingsActivity : com.hhst.youtubelite.ui.NativeActivity() {
                         com.hhst.youtubelite.extension.SubsAutoBackupScheduler
                             .apply(this@SettingsActivity, enabled)
                     }
+                    // mod.64: external-folder backup, widget refresh and
+                    // icon shortcuts follow their toggles at once.
+                    if (key == com.hhst.youtubelite.extension.PreferenceKeys.BACKUP_EXTERNAL_ENABLED) {
+                        com.hhst.youtubelite.extension.ExternalBackupScheduler
+                            .apply(this@SettingsActivity, extensionManager)
+                    }
+                    if (key == com.hhst.youtubelite.extension.PreferenceKeys.HOME_WIDGET_ENABLED) {
+                        com.hhst.youtubelite.extension.HomeWidgetRefreshScheduler
+                            .apply(this@SettingsActivity, extensionManager)
+                    }
+                    if (key == com.hhst.youtubelite.extension.PreferenceKeys.APP_SHORTCUTS_ENABLED) {
+                        com.hhst.youtubelite.extension.AppShortcuts
+                            .apply(this@SettingsActivity, extensionManager)
+                    }
                 },
                 onAbout = { startActivity(Intent(this@SettingsActivity, AboutActivity::class.java)) },
                 onAdvanced = { startActivity(Intent(this@SettingsActivity, AdvancedActivity::class.java)) },

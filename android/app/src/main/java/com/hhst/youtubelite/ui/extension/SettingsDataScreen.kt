@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import com.hhst.youtubelite.ui.components.AppAlertDialog as AlertDialog
@@ -41,6 +42,8 @@ import com.hhst.youtubelite.ui.components.AppTopAppBar as TopAppBar
 import com.hhst.youtubelite.R
 import com.hhst.youtubelite.downloader.core.DownloadPrefs
 import com.hhst.youtubelite.extension.ExtensionManager
+import com.hhst.youtubelite.extension.BackupPreviewLogic
+import com.hhst.youtubelite.extension.PreferenceKeys
 import com.hhst.youtubelite.extension.SettingsBackup
 import com.hhst.youtubelite.extension.SettingsBackupData
 import com.hhst.youtubelite.ui.components.ConstrainedPage
@@ -180,36 +183,153 @@ fun SettingsDataScreen(
                         importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
                     },
                 )
+                // mod.64 (37): the automatic copy of the current state
+                // taken before the last restore, restorable itself.
+                val snapshot = remember { latestPreRestoreSnapshot(context) }
+                if (snapshot != null) {
+                    ActionRow(
+                        icon = R.drawable.ic_download,
+                        title = R.string.settings_restore_snapshot,
+                        summary = R.string.settings_restore_snapshot_summary,
+                        onClick = {
+                            scope.launch {
+                                val text = kotlinx.coroutines.withContext(
+                                    kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching { snapshot.readText() }.getOrNull()
+                                }
+                                val backup = text?.let { SettingsBackup.parse(it) }
+                                if (backup == null) {
+                                    Toast.makeText(context,
+                                        R.string.settings_import_failed,
+                                        Toast.LENGTH_SHORT).show()
+                                } else {
+                                    pendingImport = backup
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
 
     pendingImport?.let { backup ->
         val scheme = MaterialTheme.colorScheme
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            containerColor = com.hhst.youtubelite.ui.theme.AppStyle.Panel,
-            titleContentColor = scheme.onSurface,
-            textContentColor = scheme.onSurfaceVariant,
-            title = { Text(stringResource(R.string.settings_import_confirm_title)) },
-            text = { Text(stringResource(R.string.settings_import_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        SettingsBackup.apply(backup, manager, downloadPrefs, context)
-                        pendingImport = null
-                        importDone = true
-                    },
-                ) {
-                    Text(text = stringResource(R.string.confirm), color = scheme.primary)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingImport = null }) {
-                    Text(text = stringResource(R.string.cancel), color = scheme.onSurfaceVariant)
-                }
-            },
-        )
+        val previewEnabled = manager.isEnabled(PreferenceKeys.BACKUP_PREVIEW_ENABLED)
+        if (!previewEnabled) {
+            // Toggle off: the old plain confirm, unchanged.
+            AlertDialog(
+                onDismissRequest = { pendingImport = null },
+                containerColor = com.hhst.youtubelite.ui.theme.AppStyle.Panel,
+                titleContentColor = scheme.onSurface,
+                textContentColor = scheme.onSurfaceVariant,
+                title = { Text(stringResource(R.string.settings_import_confirm_title)) },
+                text = { Text(stringResource(R.string.settings_import_confirm_message)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            SettingsBackup.apply(backup, manager, downloadPrefs, context)
+                            pendingImport = null
+                            importDone = true
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.confirm), color = scheme.primary)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingImport = null }) {
+                        Text(text = stringResource(R.string.cancel), color = scheme.onSurfaceVariant)
+                    }
+                },
+            )
+        } else {
+            // mod.64 (37): preview first — date, counts, what would
+            // change, restore all or only chosen parts, and a copy of
+            // the current state is saved before anything changes.
+            val current = remember(backup) {
+                SettingsBackup.parse(SettingsBackup.export(manager, downloadPrefs, context))
+            }
+            val preview = remember(backup, current) {
+                current?.let { BackupPreviewLogic.preview(backup, it) }
+            }
+            var restoreSettings by remember(backup) { mutableStateOf(true) }
+            var restoreSubs by remember(backup) { mutableStateOf(true) }
+            var restoreDownloads by remember(backup) { mutableStateOf(true) }
+            val dateText = preview?.exportedAt?.let { millis ->
+                java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                    .format(java.util.Date(millis))
+            } ?: stringResource(R.string.settings_preview_no_date)
+            AlertDialog(
+                onDismissRequest = { pendingImport = null },
+                containerColor = com.hhst.youtubelite.ui.theme.AppStyle.Panel,
+                titleContentColor = scheme.onSurface,
+                textContentColor = scheme.onSurfaceVariant,
+                title = { Text(stringResource(R.string.settings_preview_title)) },
+                text = {
+                    Column {
+                        if (preview != null) {
+                            Text(stringResource(R.string.settings_preview_date, dateText))
+                            Text(stringResource(R.string.settings_preview_channels,
+                                preview.channelCount, preview.groupCount))
+                            Text(stringResource(R.string.settings_preview_watched,
+                                preview.watchedCount, preview.autoDownloadCount))
+                            Text(stringResource(R.string.settings_preview_changed,
+                                preview.changedSettings, preview.totalSettings,
+                                preview.changedDownloadSettings))
+                        }
+                        Text(stringResource(R.string.settings_preview_snapshot_note),
+                            modifier = Modifier.padding(top = 8.dp))
+                        if (preview?.hasSettings == true) {
+                            PreviewPartRow(
+                                stringResource(R.string.settings_preview_part_settings),
+                                restoreSettings) { restoreSettings = it }
+                        }
+                        if (preview?.hasSubscriptions == true) {
+                            PreviewPartRow(
+                                stringResource(R.string.settings_preview_part_subs),
+                                restoreSubs) { restoreSubs = it }
+                        }
+                        if (preview?.hasDownloads == true) {
+                            PreviewPartRow(
+                                stringResource(R.string.settings_preview_part_downloads),
+                                restoreDownloads) { restoreDownloads = it }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                // Copy of the current state first, so
+                                // going back is always possible.
+                                kotlinx.coroutines.withContext(
+                                    kotlinx.coroutines.Dispatchers.IO) {
+                                    writePreRestoreSnapshot(context, manager, downloadPrefs)
+                                }
+                                val parts = buildSet {
+                                    if (restoreSettings) add(SettingsBackup.Part.SETTINGS)
+                                    if (restoreSubs) add(SettingsBackup.Part.SUBSCRIPTIONS)
+                                    if (restoreDownloads) add(SettingsBackup.Part.DOWNLOADS)
+                                }
+                                SettingsBackup.apply(
+                                    backup, manager, downloadPrefs, context, parts)
+                                pendingImport = null
+                                importDone = true
+                            }
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.settings_preview_restore),
+                            color = scheme.primary)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingImport = null }) {
+                        Text(text = stringResource(R.string.cancel), color = scheme.onSurfaceVariant)
+                    }
+                },
+            )
+        }
     }
 
     if (importDone) {
@@ -270,5 +390,48 @@ private fun ActionRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun PreviewPartRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable { onChecked(!checked) }
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Text(label)
+    }
+}
+
+/** mod.64 (37): folder of automatic pre-restore copies, inside the app. */
+private fun preRestoreDir(context: android.content.Context): java.io.File =
+    java.io.File(context.filesDir, "backup-snapshots")
+
+private fun latestPreRestoreSnapshot(context: android.content.Context): java.io.File? =
+    preRestoreDir(context).listFiles()
+        ?.filter { it.isFile && it.name.startsWith("litube-before-restore-") }
+        ?.maxByOrNull { it.lastModified() }
+
+/** Save the current state before a restore; keep the latest 3 copies. */
+private fun writePreRestoreSnapshot(
+    context: android.content.Context,
+    manager: ExtensionManager,
+    downloadPrefs: DownloadPrefs,
+) {
+    runCatching {
+        val dir = preRestoreDir(context)
+        if (!dir.exists()) dir.mkdirs()
+        val stamp = java.time.LocalDateTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        java.io.File(dir, "litube-before-restore-$stamp.json")
+            .writeText(SettingsBackup.export(manager, downloadPrefs, context))
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("litube-before-restore-") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(3)
+            ?.forEach { runCatching { it.delete() } }
     }
 }

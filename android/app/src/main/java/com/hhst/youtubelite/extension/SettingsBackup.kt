@@ -47,12 +47,21 @@ data class SubsBackupData(
      *  "subs_snooze"). An entry whose expiry already passed is
      *  dropped on restore, never re-applied. */
     val snoozedChannels: Map<String, Long>? = null,
+    /** mod.64: subscribed-channel directory, one "id\u001fname" per entry,
+     *  so a restore on a fresh install knows the channel names again
+     *  (and the restore preview can count subscriptions). Merged on
+     *  restore: entries are added/updated, never removed. Absent in
+     *  backups written before mod.64, which import fine. */
+    val channelDirectory: List<String>? = null,
 )
 
 @Serializable
 data class SettingsBackupData(
     val schema: String? = null,
     val version: Int = 1,
+    /** mod.64: when this backup was written, epoch millis; null in
+     *  backups written before mod.64 (the preview says so plainly). */
+    val exportedAt: Long? = null,
     val preferences: Map<String, Boolean>? = null,
     val hapticStrength: Int? = null,
     val download: DownloadBackupData? = null,
@@ -97,6 +106,7 @@ object SettingsBackup {
         val data = SettingsBackupData(
             schema = SCHEMA,
             version = VERSION,
+            exportedAt = System.currentTimeMillis(),
             preferences = manager.allPreferences(),
             hapticStrength = manager.hapticStrength(),
             download = DownloadBackupData(
@@ -114,6 +124,8 @@ object SettingsBackup {
                 watchedVideoIds = context?.let { exportWatchedIds(it).toList() },
                 pinnedChannels = manager.subsPinnedChannels().toList(),
                 snoozedChannels = context?.let { exportSnoozedChannels(it) },
+                channelDirectory = manager.subsChannelDirectory()
+                    .map { (id, name) -> id + '\u001f' + name },
             ),
         )
         return json.encodeToString(SettingsBackupData.serializer(), data)
@@ -124,6 +136,9 @@ object SettingsBackup {
         val root = Json.parseToJsonElement(text) as JsonObject
         require(root["schema"]?.strictString() == SCHEMA)
         require(root["version"]?.integerIn(VERSION..VERSION) == true)
+        root["exportedAt"]?.takeUnless { it is JsonNull }?.let {
+            require(it.strictLong()?.let { millis -> millis > 0L } == true)
+        }
         root["preferences"]?.takeUnless { it is JsonNull }?.let { preferences ->
             require(preferences is JsonObject)
             require(preferences.size <= PreferenceKeys.DEFAULTS.size + 32)
@@ -187,6 +202,11 @@ object SettingsBackup {
                 require(it is JsonObject && it.size <= 1000)
                 require(it.all { (key, value) -> key.length in 1..128 && value.strictLong()?.let { millis -> millis > 0L } == true })
             }
+            // mod.64: channel directory entries "id\u001fname".
+            subs["channelDirectory"]?.takeUnless { it is JsonNull }?.let {
+                require(it is kotlinx.serialization.json.JsonArray && it.size <= 2000)
+                require(it.all { el -> el.strictString()?.length in 3..300 })
+            }
         }
         json.decodeFromJsonElement(SettingsBackupData.serializer(), root)
     }.onFailure { AppLog.event(AppLog.Category.EXTENSION, "settings_import_parse_failed", failure = it) }
@@ -214,7 +234,12 @@ object SettingsBackup {
      * [restoreWatchedIds] / [restoreSnoozedChannels]; when it is null
      * those two fields are skipped (the rest still applies).
      */
-    fun apply(data: SettingsBackupData, manager: ExtensionManager, downloadPrefs: DownloadPrefs, context: Context? = null) {
+    /** mod.64 (suggestion 37): the restorable parts of a backup, so the
+     *  preview can offer restoring only some of them. */
+    enum class Part { SETTINGS, SUBSCRIPTIONS, DOWNLOADS }
+
+    fun apply(data: SettingsBackupData, manager: ExtensionManager, downloadPrefs: DownloadPrefs, context: Context? = null,
+              parts: Set<Part> = Part.entries.toSet()) {
         val operation = AppLog.operation(AppLog.Category.EXTENSION, "settings_import")
         try {
             require(data.schema == SCHEMA && data.version == VERSION) { "invalid_settings_schema" }
@@ -223,9 +248,9 @@ object SettingsBackup {
                 require(it in com.hhst.youtubelite.downloader.core.DownloadSettings.MIN_CONNECTIONS..
                     com.hhst.youtubelite.downloader.core.DownloadSettings.MAX_CONNECTIONS) { "invalid_connection_count" }
             }
-            if (data.preferences != null || data.hapticStrength != null)
+            if (Part.SETTINGS in parts && (data.preferences != null || data.hapticStrength != null))
                 manager.importPreferences(data.preferences.orEmpty(), data.hapticStrength)
-            data.subscriptions?.let { subs ->
+            if (Part.SUBSCRIPTIONS in parts) data.subscriptions?.let { subs ->
                 manager.importSubsState(
                     channelOrder = subs.channelOrder,
                     autoDownloadChannels = subs.autoDownloadChannels?.toSet(),
@@ -243,8 +268,21 @@ object SettingsBackup {
                     subs.watchedVideoIds?.let { restoreWatchedIds(context, it.toSet()) }
                     subs.snoozedChannels?.let { restoreSnoozedChannels(context, it) }
                 }
+                // mod.64: merge the channel directory (add/update only,
+                // a restore never drops a channel name we already know).
+                subs.channelDirectory?.let { entries ->
+                    val incoming = entries.mapNotNull { entry ->
+                        val sep = entry.indexOf('\u001f')
+                        if (sep <= 0) null else entry.substring(0, sep).trim() to entry.substring(sep + 1).trim()
+                    }.filter { (id, name) -> id.isNotEmpty() && name.isNotEmpty() }
+                    if (incoming.isNotEmpty()) {
+                        val merged = (incoming + manager.subsChannelDirectory())
+                            .distinctBy { it.first }
+                        manager.setSubsChannelDirectory(merged)
+                    }
+                }
             }
-            data.download?.let { download ->
+            if (Part.DOWNLOADS in parts) data.download?.let { download ->
                 download.wifiOnly?.let { downloadPrefs.setWifiOnly(it) }
                 download.maxConnections?.let { downloadPrefs.setMaxConnections(it) }
                 download.defaultQuality?.let { downloadPrefs.setDefaultQuality(it) }

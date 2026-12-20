@@ -704,6 +704,46 @@ class ExtensionManager(private val store: PrefStore) {
         )
     }
 
+    // --- mod.64 third approved batch (suggestions 36, 39, 40) ---
+    /** Suggestion 36 period index: 0 = daily (default), 1 = every 3 days, 2 = weekly. */
+    fun backupExternalPeriod(): Int =
+        longPref(PreferenceKeys.BACKUP_EXTERNAL_PERIOD, 0L, 0..2)
+    fun setBackupExternalPeriod(period: Int) =
+        setLongPref(PreferenceKeys.BACKUP_EXTERNAL_PERIOD, period, 0..2)
+    /** Suggestion 36 copies kept in the chosen folder (default 3). */
+    fun backupExternalKeep(): Int =
+        longPref(PreferenceKeys.BACKUP_EXTERNAL_KEEP, 3L, 1..20)
+    fun setBackupExternalKeep(keep: Int) =
+        setLongPref(PreferenceKeys.BACKUP_EXTERNAL_KEEP, keep, 1..20)
+    /** Suggestion 36 chosen folder, SAF tree uri as a string; "" = none. */
+    fun backupExternalFolder(): String =
+        store.getString(prefKey(PreferenceKeys.BACKUP_EXTERNAL_FOLDER), "")
+    fun setBackupExternalFolder(uri: String) {
+        val key = prefKey(PreferenceKeys.BACKUP_EXTERNAL_FOLDER)
+        if (store.getString(key, "") == uri) return
+        store.putString(key, uri)
+        bumpVersion(); notifyChanged(PreferenceKeys.BACKUP_EXTERNAL_FOLDER)
+    }
+    /** Suggestion 36 last run outcome, "epochMillis|ok" / "epochMillis|failed"; "" = never ran. */
+    fun backupExternalLast(): String =
+        store.getString(prefKey("backup_external_last"), "")
+    fun setBackupExternalLast(value: String) =
+        store.putString(prefKey("backup_external_last"), value)
+    /** Suggestion 39 widget network policy: 0 = manual (default), 1 = Wi-Fi, 2 = any. */
+    fun homeWidgetNetwork(): Int =
+        longPref(PreferenceKeys.HOME_WIDGET_NETWORK, 0L, 0..2)
+    fun setHomeWidgetNetwork(mode: Int) =
+        setLongPref(PreferenceKeys.HOME_WIDGET_NETWORK, mode, 0..2)
+    /** Suggestion 40 shortcut selection string; "" = all four (the default). */
+    fun appShortcutsSelection(): String =
+        store.getString(prefKey(PreferenceKeys.APP_SHORTCUTS_SELECTION), "")
+    fun setAppShortcutsSelection(selection: String) {
+        val key = prefKey(PreferenceKeys.APP_SHORTCUTS_SELECTION)
+        if (store.getString(key, "") == selection) return
+        store.putString(key, selection)
+        bumpVersion(); notifyChanged(PreferenceKeys.APP_SHORTCUTS_SELECTION)
+    }
+
     private fun seedDefaults() {
         migrateGestures()
         for ((key, value) in PreferenceKeys.DEFAULTS) {
