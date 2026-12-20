@@ -147,13 +147,25 @@ class DownloadTransportImpl(
                     val httpStatus = result.reason.removePrefix("http-").toIntOrNull()
                     when {
                         result.reason.startsWith("403") || result.reason in setOf("MEDIA_SESSION_CHANGED", "MEDIA_OBJECT_CHANGED", "MEDIA_URL_EXPIRED") -> {
-                            val recovered = if (identityRounds == 0) {
-                                identityRounds++
-                                forbidden?.recover(taskId, generation, current.resourceIdentity)
-                            } else {
-                                if (backupAttempted || fallback == null) return result
+                            // mod.61: an expired/refused link is common, not
+                            // rare, so recovery gets three rounds instead of
+                            // stopping after one refresh plus one backup:
+                            // fresh link, backup client, then a fresh link
+                            // again after a pause (the refresh cache is
+                            // 10s, so the third round really re-resolves).
+                            // Verified chunks stay unless the refreshed
+                            // object is not proven to be the same media.
+                            if (identityRounds >= 3) return result
+                            if (identityRounds > 0) {
+                                sleeper.sleep(if (identityRounds == 1) 4_000L else 12_000L)
+                            }
+                            val useBackup = identityRounds == 1 && fallback != null && !backupAttempted
+                            identityRounds++
+                            val recovered = if (useBackup) {
                                 backupAttempted = true
-                                fallback.recover(taskId, generation, current.resourceIdentity)
+                                fallback?.recover(taskId, generation, current.resourceIdentity)
+                            } else {
+                                forbidden?.recover(taskId, generation, current.resourceIdentity)
                             }
                             if (recovered == null || recovered.exhausted) return result
                             val identityChanged =

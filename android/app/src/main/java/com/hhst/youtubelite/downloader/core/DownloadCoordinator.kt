@@ -302,9 +302,20 @@ class DownloadCoordinator(
         expectedBytes: Long? = null,
     ): Boolean = repository.transact {
         if (!acceptProgress(taskId, generation)) return@transact false
-        // A transfer restarting at byte zero replaces the old object's progress.
-        if (!chunk.verified && chunk.startByte == 0L && chunk.receivedBytes == 0L) {
-            deleteChunks(chunk.componentId)
+        // mod.61: a progress report must never erase saved chunks. The old
+        // rule deleted every chunk when a transfer reported progress at
+        // byte zero, so a retry after a 403 (which re-resolves a fresh
+        // link and starts reporting from the first missing range, often
+        // byte zero) threw away the whole downloaded prefix and started
+        // over. Only an explicit component reset deletes chunks now.
+        // An unverified progress row also must not overwrite the verified
+        // checkpoint with the same id while its range is being re-fetched.
+        if (!chunk.verified) {
+            val existing = snapshot(taskId)?.assets
+                ?.flatMap { it.components }
+                ?.firstOrNull { it.component.id == chunk.componentId }
+                ?.chunks?.firstOrNull { it.id == chunk.id }
+            if (existing?.verified == true) return@transact true
         }
         if (expectedBytes != null && expectedBytes > 0L) {
             val component = assetsForTask(taskId).flatMap { componentsForAsset(it.id) }
@@ -694,6 +705,15 @@ class DownloadCoordinator(
         taskIds(target, ownedOnly = true).forEach { taskId ->
             val task = getTask(taskId) ?: return@forEach
             if (task.removed || task.userCancelled || task.status == DownloadStatus.CANCELLED) return@forEach
+            // mod.61: a failed task with kept bytes shows «استكمال التحميل»
+            // (RESUME), but resume used to ignore FAILED tasks entirely, so
+            // the button did nothing and only «إعادة التنزيل» (from zero)
+            // worked. Continuing a failure is a retry: fresh link through
+            // RESOLVE, verified chunks kept.
+            if (task.status == DownloadStatus.FAILED) {
+                retryTask(taskId, effects)
+                return@forEach
+            }
             val resumable = task.userPaused ||
                 task.status == DownloadStatus.PAUSED ||
                 task.status == DownloadStatus.PAUSING ||
@@ -748,14 +768,17 @@ class DownloadCoordinator(
     }
 
     private suspend fun DownloadSession.retryTarget(target: DownloadTarget, effects: SideEffects) {
-        taskIds(target, ownedOnly = true).forEach { taskId ->
-            val task = getTask(taskId) ?: return@forEach
-            if (task.removed || task.userCancelled) return@forEach
+        taskIds(target, ownedOnly = true).forEach { taskId -> retryTask(taskId, effects) }
+    }
+
+    private suspend fun DownloadSession.retryTask(taskId: String, effects: SideEffects) {
+            val task = getTask(taskId) ?: return
+            if (task.removed || task.userCancelled) return
             val failed = assetsForTask(taskId).filter { it.failed }
             // mod.46 fix: a task can fail without any asset carrying the flag
             // (a resolve or scheduling failure sets the task's status only), and
             // then the row's retry button did nothing at all. Retry those too.
-            if (failed.isEmpty() && task.status != DownloadStatus.FAILED) return@forEach
+            if (failed.isEmpty() && task.status != DownloadStatus.FAILED) return
             failed.forEach { asset ->
                 updateAsset(
                     asset.copy(
@@ -778,7 +801,7 @@ class DownloadCoordinator(
                 ),
             )
             rollup(taskId)
-            val rolled = getTask(taskId) ?: return@forEach
+            val rolled = getTask(taskId) ?: return
             if (rolled.completion != CompletionKind.FULL) {
                 updateTask(
                     rolled.copy(
@@ -789,7 +812,6 @@ class DownloadCoordinator(
                 )
                 markSchedule(taskId, pending = true, reason = "RETRY", effects)
             }
-        }
     }
 
     private suspend fun DownloadSession.removeTarget(

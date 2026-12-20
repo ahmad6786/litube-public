@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -273,7 +274,11 @@ fun CenterControls(
             contentDescription = stringResource(R.string.action_previous),
             onClick = onPrevious,
             enabled = state.hasPrevious,
-            modifier = Modifier.size(skipSizeDp.dp),
+            modifier = Modifier
+                .size(skipSizeDp.dp)
+                .clip(CircleShape)
+                .background(PlayerUi.GlassBg)
+                .border(1.dp, PlayerUi.GlassStroke, CircleShape),
             iconSize = iconSize,
         )
         Box(
@@ -281,6 +286,8 @@ fun CenterControls(
                 .padding(horizontal = gapDp.dp)
                 .size(playSizeDp.dp)
                 .clip(CircleShape)
+                .background(PlayerUi.GlassBg)
+                .border(1.dp, PlayerUi.GlassStroke, CircleShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = (playSizeDp / 2).dp),
@@ -304,7 +311,11 @@ fun CenterControls(
             contentDescription = stringResource(R.string.action_next),
             onClick = onNext,
             enabled = state.hasNext,
-            modifier = Modifier.size(skipSizeDp.dp),
+            modifier = Modifier
+                .size(skipSizeDp.dp)
+                .clip(CircleShape)
+                .background(PlayerUi.GlassBg)
+                .border(1.dp, PlayerUi.GlassStroke, CircleShape),
             iconSize = iconSize,
         )
     }
@@ -615,7 +626,11 @@ fun ErrorOverlay(
     }
 }
 
-/** Fullscreen-only lock control; never inside More. */
+/**
+ * Fullscreen-only lock control; never inside More. mod.61: a labelled glass
+ * pill instead of a bare icon, so it reads at a glance during the brief
+ * moment it is up while locked.
+ */
 @Composable
 fun LockAffordance(
     locked: Boolean,
@@ -623,13 +638,38 @@ fun LockAffordance(
     modifier: Modifier = Modifier,
     iconSize: Int = PlayerUi.CHROME_ICON_DP,
 ) {
-    PlayerIconButton(
-        icon = PlayerUi.lockIconRes(locked),
-        contentDescription = stringResource(PlayerUi.lockContentDescriptionRes(locked)),
-        onClick = onToggle,
-        modifier = modifier,
-        iconSize = iconSize,
-    )
+    val label = stringResource(PlayerUi.lockContentDescriptionRes(locked))
+    val haptic = com.hhst.youtubelite.ui.design.rememberHapticAction()
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(PlayerUi.GlassBg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true),
+                role = Role.Button,
+                onClickLabel = label,
+                onClick = { haptic(); onToggle() },
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("player-lock"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            painter = painterResource(PlayerUi.lockIconRes(locked)),
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize.dp),
+        )
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }
 
 /**

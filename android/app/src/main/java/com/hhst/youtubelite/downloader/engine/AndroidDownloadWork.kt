@@ -9,11 +9,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
@@ -44,6 +47,14 @@ class AndroidWorkEnqueuePort(
             }
         }.build()
         val data = workDataOf(DownloadWorkNames.KEY_BATCH_ID to request.batchId)
+        // mod.61: downloads are user-started long work. As plain
+        // WorkManager requests they were deferrable: screen off or the
+        // app in the background (Doze, Xiaomi battery rules) could park
+        // them mid-transfer. Expedited work runs immediately under a
+        // foreground service with the worker's notification, so the
+        // transfer keeps going with the screen off; if the expedited
+        // quota is exhausted it falls back to a normal request instead
+        // of failing. Backoff covers a transient system stop.
         val work = if (request.kind == DownloadWorkKind.FINALIZE ||
             request.kind == DownloadWorkKind.MUX ||
             request.kind == DownloadWorkKind.SAVE
@@ -51,11 +62,15 @@ class AndroidWorkEnqueuePort(
             OneTimeWorkRequestBuilder<DownloadFinalizeWorker>()
                 .setConstraints(constraints)
                 .setInputData(data)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
         } else {
             OneTimeWorkRequestBuilder<DownloadTransferWorker>()
                 .setConstraints(constraints)
                 .setInputData(data)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
         }
         val policy = if (request.replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP

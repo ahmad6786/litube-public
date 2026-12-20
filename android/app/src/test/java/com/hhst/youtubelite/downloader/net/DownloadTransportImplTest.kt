@@ -440,12 +440,15 @@ class DownloadTransportImplTest {
     }
 
     @Test
-    fun recoveryStopsAfterOneRefreshAndOneExistingBackup() = runBlocking {
-        repeat(3) { server.enqueue(MockResponse().setResponseCode(403)) }
+    fun recoveryStopsAfterThreeRounds() = runBlocking {
+        // mod.61: fresh link, backup client, fresh link again; only then
+        // does a stubborn 403 fail the transfer.
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(403)) }
         var refreshed = 0
         var backups = 0
         val recoveryGenerations = mutableListOf<Long>()
         val transfer = DownloadTransportImpl(client = DownloadHttpClients.create(), chunkBytes = 4,
+            sleeper = DownloadSleeper { },
             forbidden = ForbiddenRecovery { _, generation, _ ->
                 recoveryGenerations += generation
                 refreshed++
@@ -458,10 +461,10 @@ class DownloadTransportImplTest {
             })
         val result = transfer.downloadComponent("t1", 73, component(4), source(4), File(dir, "bounded.part"), emptyList()) { true }
         assertEquals(TransferResult.Failed("403"), result)
-        assertEquals(1, refreshed)
+        assertEquals(2, refreshed)
         assertEquals(1, backups)
-        assertEquals(listOf(73L, 73L), recoveryGenerations)
-        assertEquals(3, server.requestCount)
+        assertEquals(listOf(73L, 73L, 73L), recoveryGenerations)
+        assertEquals(4, server.requestCount)
     }
 
     @Test

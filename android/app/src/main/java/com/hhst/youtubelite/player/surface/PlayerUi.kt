@@ -325,9 +325,25 @@ object PlayerUi {
         else -> R.string.segments
     }
 
+    /** How long the lock pill stays up after locking or after a tap while locked. */
+    const val LOCK_AFFORDANCE_MS = 1_800L
+
     /** Lock control lives on the fullscreen surface, never inside More. */
     fun lockVisible(fullscreen: Boolean, mini: Boolean, locked: Boolean, controlsVisible: Boolean): Boolean =
         fullscreen && !mini && (locked || controlsVisible)
+
+    /**
+     * mod.61: while locked the pill is transient — it shows briefly after
+     * locking and again on a screen tap, then hides itself so nothing sits
+     * over the video. Unlocked it follows the normal chrome visibility.
+     */
+    fun lockVisible(
+        fullscreen: Boolean,
+        mini: Boolean,
+        locked: Boolean,
+        controlsVisible: Boolean,
+        affordanceVisible: Boolean,
+    ): Boolean = fullscreen && !mini && if (locked) affordanceVisible else controlsVisible
 
     fun lockIconRes(locked: Boolean): Int =
         if (locked) R.drawable.ic_lock else R.drawable.ic_unlock
