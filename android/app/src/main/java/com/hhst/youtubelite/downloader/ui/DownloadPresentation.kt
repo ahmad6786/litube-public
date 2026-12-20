@@ -50,6 +50,12 @@ enum class DownloadRowAction {
     REDOWNLOAD,
     OPEN,
     SHARE,
+    /** mod.62 suggestion 34: display name + note. */
+    RENAME,
+    /** mod.62 suggestion 33: add to a local playlist. */
+    ADD_TO_PLAYLIST,
+    /** mod.62 suggestion 10: start at a chosen time. */
+    SCHEDULE,
     COPY_ID,
     /** Mod.32: save this download's thumbnail into the app's own pinned
      *  store, for a video downloaded before thumbnails lived there. */
@@ -210,7 +216,19 @@ object DownloadPresentation {
         return if (message.length > 120) message.take(119) + "…" else message
     }
 
-    fun actionsFor(item: DownloadItemUiState): List<DownloadRowAction> =
+    /** mod.62: which of the new row actions their toggles allow. */
+    data class ExtrasFlags(
+        val share: Boolean = true,
+        val rename: Boolean = true,
+        val playlists: Boolean = true,
+        val schedule: Boolean = true,
+        val trash: Boolean = false,
+    )
+
+    fun actionsFor(
+        item: DownloadItemUiState,
+        extras: ExtrasFlags = ExtrasFlags(),
+    ): List<DownloadRowAction> =
         buildList {
             // Completion and failure are orthogonal: a partially completed task
             // opens what exists and retries what failed.
@@ -220,7 +238,7 @@ object DownloadPresentation {
                 item.phase == DownloadPhase.COMPLETE -> {
                     if (hasOpenable) {
                         add(DownloadRowAction.OPEN)
-                        add(DownloadRowAction.SHARE)
+                        if (extras.share) add(DownloadRowAction.SHARE)
                     }
                     if (anyFailed) add(DownloadRowAction.RETRY) else add(DownloadRowAction.REDOWNLOAD)
                 }
@@ -247,6 +265,16 @@ object DownloadPresentation {
                     add(DownloadRowAction.REDOWNLOAD)
                 }
                 else -> Unit
+            }
+            // mod.62: scheduling only makes sense before completion;
+            // rename/note and playlists apply to a download he has.
+            if (extras.schedule && item.phase != DownloadPhase.COMPLETE &&
+                item.status != DownloadStatus.CANCELLED) {
+                add(DownloadRowAction.SCHEDULE)
+            }
+            if (item.phase == DownloadPhase.COMPLETE) {
+                if (extras.rename) add(DownloadRowAction.RENAME)
+                if (extras.playlists) add(DownloadRowAction.ADD_TO_PLAYLIST)
             }
             add(DownloadRowAction.COPY_ID)
             add(DownloadRowAction.DELETE)

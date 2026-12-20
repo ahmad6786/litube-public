@@ -202,6 +202,11 @@ class KoinDownloadWorkerFactory : WorkerFactory() {
                 DownloadTransferWorker(appContext, workerParameters, koin.get())
             DownloadFinalizeWorker::class.java.name ->
                 DownloadFinalizeWorker(appContext, workerParameters, koin.get())
+            // mod.62: scheduled download start (suggestion 10) - fires at
+            // the chosen time under the chosen network condition, app closed.
+            com.hhst.youtubelite.downloader.additions.ScheduledDownloadWorker::class.java.name ->
+                com.hhst.youtubelite.downloader.additions.ScheduledDownloadWorker(
+                    appContext, workerParameters, koin.get())
             // Nightly auto-download (mod.17): the scheduled background
             // job that enqueues new videos from the opted-in channels.
             com.hhst.youtubelite.subscriptions.additions.NightlyAutoDownloadWorker::class.java.name ->

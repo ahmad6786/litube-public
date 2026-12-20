@@ -173,6 +173,92 @@ class DownloadViewModel(
 
     fun remove(target: DownloadTarget, mode: RemoveMode) = viewModelScope.launch { coordinator.remove(target, mode) }
 
+    // --- mod.62 extras (suggestions 9 + 10) ---
+
+    /** Suggestion 9: move to the trash — record retired, file and thumbnail kept. */
+    fun moveToTrash(context: android.content.Context, item: DownloadItemUiState) =
+        viewModelScope.launch {
+            com.hhst.youtubelite.downloader.additions.ScheduledDownloadScheduler
+                .cancel(context, item.taskId)
+            com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+                .updateMeta(context, item.taskId) {
+                    it.copy(trashedAtMs = System.currentTimeMillis(), scheduledAtMs = 0L)
+                }
+            coordinator.remove(
+                DownloadTarget.Task(item.taskId), RemoveMode.RECORD_ONLY, keepArtwork = true)
+        }
+
+    /** Suggestion 9: bring a trashed download back exactly as it was. */
+    fun restoreFromTrash(context: android.content.Context, item: DownloadItemUiState) =
+        viewModelScope.launch {
+            com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+                .updateMeta(context, item.taskId) { it.copy(trashedAtMs = 0L) }
+            coordinator.restoreRemoved(DownloadTarget.Task(item.taskId))
+        }
+
+    /** Suggestion 9: delete a trashed download and its file for good. */
+    fun deleteForever(context: android.content.Context, item: DownloadItemUiState) =
+        viewModelScope.launch { deleteForeverNow(context, item.taskId) }
+
+    private suspend fun deleteForeverNow(context: android.content.Context, taskId: String) {
+        com.hhst.youtubelite.downloader.additions.ScheduledDownloadScheduler.cancel(context, taskId)
+        com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+            .updateMeta(context, taskId) {
+                com.hhst.youtubelite.downloader.additions.DownloadMeta()
+            }
+        coordinator.remove(DownloadTarget.Task(taskId), RemoveMode.RECORD_AND_FILES)
+    }
+
+    /** Suggestion 9: purge trash entries past their keep-days. */
+    fun purgeExpiredTrash(context: android.content.Context) = viewModelScope.launch {
+        val store = com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+        val logic = com.hhst.youtubelite.downloader.additions.DownloadExtrasLogic
+        val now = System.currentTimeMillis()
+        val days = store.trashDays(context)
+        store.meta(context)
+            .filterValues { logic.trashExpired(it, now, days) }
+            .keys
+            .forEach { deleteForeverNow(context, it) }
+    }
+
+    /**
+     * Suggestion 10: pause now, start at [triggerAtMs] under the chosen
+     * network condition, app in background or closed (WorkManager).
+     */
+    suspend fun scheduleDownload(
+        context: android.content.Context,
+        taskId: String,
+        triggerAtMs: Long,
+        wifiOnly: Boolean,
+    ) {
+        coordinator.pause(DownloadTarget.Task(taskId))
+        com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+            .updateMeta(context, taskId) {
+                it.copy(scheduledAtMs = triggerAtMs, scheduleWifiOnly = wifiOnly)
+            }
+        com.hhst.youtubelite.downloader.additions.ScheduledDownloadScheduler
+            .schedule(context, taskId, triggerAtMs, wifiOnly)
+    }
+
+    fun scheduleDownloadLater(
+        context: android.content.Context,
+        taskId: String,
+        triggerAtMs: Long,
+        wifiOnly: Boolean,
+    ) = viewModelScope.launch { scheduleDownload(context, taskId, triggerAtMs, wifiOnly) }
+
+    /** Suggestion 10: cancel a schedule; the download stays paused. */
+    fun cancelSchedule(context: android.content.Context, taskId: String) {
+        com.hhst.youtubelite.downloader.additions.ScheduledDownloadScheduler.cancel(context, taskId)
+        com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+            .updateMeta(context, taskId) { it.copy(scheduledAtMs = 0L) }
+    }
+
+    /** Trashed downloads (removed records with a trash note), for the trash pane. */
+    fun observeTrashed(): Flow<List<DownloadItemUiState>> =
+        coordinator.observeDownloads(DownloadFilter(includeRemoved = true))
+            .map { list -> list.map { DownloadUiMapper.item(it) } }
+
     fun clearHistory(alsoDeleteFiles: Boolean = false) = viewModelScope.launch {
         val mode = if (alsoDeleteFiles) RemoveMode.RECORD_AND_FILES else RemoveMode.RECORD_ONLY
         val terminal = coordinator.observeDownloads(DownloadFilter())

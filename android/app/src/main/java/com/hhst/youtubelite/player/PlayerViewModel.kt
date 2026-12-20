@@ -583,6 +583,21 @@ class PlayerViewModel(
     /** True while the surface is playing a downloaded file rather than a stream. */
     private var localPlaybackActive = false
 
+    // mod.62 suggestion 33: local playlist of downloads, played in order
+    // (or shuffled by the caller) with no network involved.
+    private var localQueue: List<com.hhst.youtubelite.player.additions.LocalPlaybackRequest> =
+        emptyList()
+    private var localQueueIndex = 0
+
+    fun openLocalPlaylist(
+        requests: List<com.hhst.youtubelite.player.additions.LocalPlaybackRequest>,
+    ) {
+        if (requests.isEmpty()) return
+        localQueue = requests
+        localQueueIndex = 0
+        openLocalFile(requests.first())
+    }
+
     /**
      * Leaving the local player releases it: no playback behind the app, no
      * notification left running, and the next open starts from the saved spot.
@@ -590,6 +605,8 @@ class PlayerViewModel(
     fun closeLocalPlayer() {
         if (!localPlaybackActive) return
         localPlaybackActive = false
+        localQueue = emptyList()
+        localQueueIndex = 0
         stopAndHide()
         engine.stop()
     }
@@ -1542,8 +1559,17 @@ class PlayerViewModel(
         // The Shorts host advances its own feed and pager, never the watch queue.
         if (mediaKind == MediaKind.SHORTS) return
         // A downloaded file has nothing after it: ending it must not pull a
-        // related YouTube video into the player.
-        if (localPlaybackActive) return
+        // related YouTube video into the player. The one exception is a
+        // local playlist (mod.62): its next download plays, still offline.
+        if (localPlaybackActive) {
+            if (_uiState.value.loopMode != LoopMode.LOOP_ONE &&
+                localQueueIndex + 1 < localQueue.size
+            ) {
+                localQueueIndex++
+                openLocalFile(localQueue[localQueueIndex])
+            }
+            return
+        }
         if (!engine.snapshot.value.ended || handledEndSeq == playbackRequestSeq) return
         handledEndSeq = playbackRequestSeq
         // Queue and playlist playback take priority over page autoplay; both

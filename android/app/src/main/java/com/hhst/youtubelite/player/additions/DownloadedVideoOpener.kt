@@ -21,6 +21,41 @@ object DownloadedVideoOpener {
             ?: uris.firstOrNull()
     }
 
+    /** One entry of a local playlist being played (mod.62 suggestion 33). */
+    data class PlaylistEntry(
+        val videoId: String,
+        val title: String,
+        val author: String?,
+        val uris: List<String>,
+    )
+
+    /**
+     * mod.62 suggestion 33: play a local playlist of downloads one after
+     * another, offline. The queue for this one sitting is handed over in
+     * memory; the playlist itself is stored by the downloads extras store.
+     */
+    fun openPlaylist(context: Context, entries: List<PlaylistEntry>, shuffle: Boolean): Boolean {
+        val requests = entries.mapNotNull { entry ->
+            val uri = videoUri(entry.uris) ?: return@mapNotNull null
+            LocalSubtitles.request(
+                uri = uri,
+                path = resolveFile(context, uri)?.absolutePath,
+                videoId = entry.videoId,
+                title = entry.title,
+                author = entry.author,
+            )
+        }
+        if (requests.isEmpty()) return false
+        val ordered = if (shuffle) {
+            com.hhst.youtubelite.downloader.additions.DownloadExtrasLogic.shuffledOrder(requests)
+        } else {
+            requests
+        }
+        LocalPlaylistSession.pending = ordered
+        LocalPlayerActivity.launch(context, ordered.first())
+        return true
+    }
+
     fun open(context: Context, videoId: String, title: String, author: String?, uris: List<String>): Boolean {
         val uri = videoUri(uris) ?: return false
         val file = resolveFile(context, uri)
@@ -60,4 +95,22 @@ object DownloadedVideoOpener {
 
     @Suppress("unused")
     private fun Uri.isLocalFile(): Boolean = scheme == "file" || scheme == "content"
+}
+
+
+/**
+ * mod.62 suggestion 33: the local-playlist queue for the current sitting,
+ * handed from the downloads screen to the local player. In memory only:
+ * if the process dies mid-playlist, the playlist itself is still stored
+ * and can be played again from Downloads.
+ */
+object LocalPlaylistSession {
+    @Volatile
+    var pending: List<LocalPlaybackRequest>? = null
+
+    fun take(): List<LocalPlaybackRequest>? {
+        val value = pending
+        pending = null
+        return value
+    }
 }

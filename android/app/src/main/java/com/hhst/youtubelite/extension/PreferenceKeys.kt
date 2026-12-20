@@ -62,6 +62,20 @@ object PreferenceKeys {
     const val DOWNLOADS_AUTO_LOGOS_ENABLED = "downloads_auto_logos_enabled"
     /** mod.59: automatic video-thumbnail download for Downloads; boolean toggle, default on. The save button ignores it. */
     const val DOWNLOADS_AUTO_THUMBS_ENABLED = "downloads_auto_thumbs_enabled"
+    /** mod.62 suggestion 6: sort downloads several ways; boolean toggle, default on
+     *  (the default order stays the real publish date, so nothing moves). */
+    const val DOWNLOADS_SORT_ENABLED = "downloads_sort_enabled"
+    /** mod.62 suggestion 9: deleted downloads go to a trash bin first; boolean
+     *  toggle, default OFF so deleting stays instant until Ahmad turns it on. */
+    const val DOWNLOADS_TRASH_ENABLED = "downloads_trash_enabled"
+    /** mod.62 suggestion 10: schedule a download for a chosen time; boolean toggle, default on. */
+    const val DOWNLOADS_SCHEDULE_ENABLED = "downloads_schedule_enabled"
+    /** mod.62 suggestion 33: local playlists of downloads; boolean toggle, default on. */
+    const val DOWNLOADS_PLAYLISTS_ENABLED = "downloads_playlists_enabled"
+    /** mod.62 suggestion 34: rename a download (display name) and note; boolean toggle, default on. */
+    const val DOWNLOADS_RENAME_ENABLED = "downloads_rename_enabled"
+    /** mod.62 suggestion 35: share the downloaded file; boolean toggle, default on. */
+    const val DOWNLOADS_SHARE_ENABLED = "downloads_share_enabled"
     /** Drag the channel avatars in the strip to reorder them; boolean toggle, default on. */
     const val SUBS_CHANNEL_REORDER_ENABLED = "subs_channel_reorder_enabled"
     /** Subscriptions feed as one list across all channels sorted by publish
@@ -184,6 +198,12 @@ object PreferenceKeys {
         SUBS_DOWNLOADS_GROUPED_ENABLED to true,
         DOWNLOADS_AUTO_LOGOS_ENABLED to true,
         DOWNLOADS_AUTO_THUMBS_ENABLED to true,
+        DOWNLOADS_SORT_ENABLED to true,
+        DOWNLOADS_TRASH_ENABLED to false,
+        DOWNLOADS_SCHEDULE_ENABLED to true,
+        DOWNLOADS_PLAYLISTS_ENABLED to true,
+        DOWNLOADS_RENAME_ENABLED to true,
+        DOWNLOADS_SHARE_ENABLED to true,
         SUBS_CHANNEL_REORDER_ENABLED to true,
         SUBS_CHRONOLOGICAL_FEED to true,
         SUBS_AUTO_DOWNLOAD_ENABLED to false,

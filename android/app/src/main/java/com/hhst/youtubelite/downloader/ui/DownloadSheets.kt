@@ -124,6 +124,15 @@ fun SingleVideoConfirmSheet(
     var retry by remember(videoId) { mutableStateOf(0) }
     var picker by remember(videoId) { mutableStateOf<String?>(null) }
     var submitting by remember(videoId) { mutableStateOf(false) }
+    // mod.62 suggestion 10: schedule this download for a chosen time.
+    var scheduleDialog by remember(videoId) { mutableStateOf(false) }
+    val sheetContext = androidx.compose.ui.platform.LocalContext.current
+    val scheduleEnabled = remember {
+        org.koin.core.context.GlobalContext.getOrNull()
+            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+            ?.isEnabled(com.hhst.youtubelite.extension.PreferenceKeys.DOWNLOADS_SCHEDULE_ENABLED)
+            ?: true
+    }
     LaunchedEffect(videoId, retry) {
         catalogState = null
         val loaded = viewModel.loadCatalog(videoId, fresh = retry > 0)
@@ -277,6 +286,13 @@ fun SingleVideoConfirmSheet(
                     }
                 }, enabled = ready != null && !submitting && !trimInvalid, modifier = Modifier.fillMaxWidth(),
                 contentDescription = stringResource(R.string.download))
+            if (scheduleEnabled) {
+                TextButton(
+                    onClick = { scheduleDialog = true },
+                    enabled = ready != null && !submitting && !trimInvalid,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.download_schedule_this)) }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -307,6 +323,39 @@ fun SingleVideoConfirmSheet(
             }
             picker = null
         }
+    }
+    if (scheduleDialog) {
+        // A stand-in row for the dialog; the real task is created on confirm,
+        // paused at once, and started by WorkManager at the chosen time.
+        ScheduleDialog(
+            item = DownloadItemUiState(
+                taskId = "", videoId = videoId, title = catalogTitle, author = catalogAuthor,
+                thumbnailUrl = thumbnailUrl,
+                phase = com.hhst.youtubelite.downloader.core.DownloadPhase.RESOLVE,
+                status = com.hhst.youtubelite.downloader.core.DownloadStatus.QUEUED,
+                fileAvailability = com.hhst.youtubelite.downloader.core.FileAvailability.MISSING,
+                completion = com.hhst.youtubelite.downloader.core.CompletionKind.NONE,
+                fullyDownloaded = false,
+            ),
+            onDismiss = { scheduleDialog = false },
+            onSchedule = { triggerAtMs, wifiOnly ->
+                scheduleDialog = false
+                scope.launch {
+                    submitting = true
+                    try {
+                        val result = viewModel.confirmSingle(DownloadRequest(videoId, catalogTitle.ifBlank { videoId },
+                            catalogAuthor.ifBlank { author }, thumbnailUrl, config = config.copy(
+                                videoItagHint = ready?.plan?.video?.format?.itag ?: ready?.plan?.muxed?.format?.itag,
+                                audioItagHint = ready?.plan?.audio?.format?.itag)))
+                        (result.created + result.existing).map { it.taskId }.distinct()
+                            .forEach { taskId ->
+                                viewModel.scheduleDownload(sheetContext, taskId, triggerAtMs, wifiOnly)
+                            }
+                        onSubmitted(result)
+                    } finally { submitting = false }
+                }
+            },
+        )
     }
 }
 

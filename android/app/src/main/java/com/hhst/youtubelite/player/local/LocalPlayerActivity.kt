@@ -28,7 +28,13 @@ class LocalPlayerActivity : PlaybackActivity() {
             finish()
             return
         }
-        playerViewModel.openLocalFile(request)
+        // mod.62: a local playlist queue, when one was handed over.
+        val queue = com.hhst.youtubelite.player.additions.LocalPlaylistSession.take()
+        if (queue != null && queue.size > 1) {
+            playerViewModel.openLocalPlaylist(queue)
+        } else {
+            playerViewModel.openLocalFile(request)
+        }
         setContent {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 WatchPlayer(

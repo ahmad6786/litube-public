@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.asImageBitmap
@@ -65,6 +66,13 @@ import com.hhst.youtubelite.downloader.core.DownloadStatus
 import com.hhst.youtubelite.downloader.resolve.DownloadUnavailableReason
 import com.hhst.youtubelite.ui.YoutubeThumb
 import org.koin.compose.koinInject
+
+/**
+ * mod.62: which new row actions (share/rename/playlist/schedule) their
+ * settings toggles allow, provided once by the downloads screen so every
+ * row in every pane follows the same switches.
+ */
+val LocalDownloadExtrasFlags = compositionLocalOf { DownloadPresentation.ExtrasFlags() }
 
 /**
  * Real thumbnail with the placeholder box as the load-failure fallback.
@@ -214,7 +222,7 @@ fun DownloadItemRow(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = item.title,
+                        text = item.shownTitle,
                         minLines = 1,
                         modifier = overflowMarquee(),
                         maxLines = 1,
@@ -234,10 +242,41 @@ fun DownloadItemRow(
                         lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // mod.62: the note he wrote on this download, and a
+                    // scheduled start still waiting for its time.
+                    item.note?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(
+                            text = note,
+                            modifier = overflowMarquee(),
+                            minLines = 1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (item.scheduledAtMs > 0L) {
+                        Text(
+                            text = stringResource(
+                                if (item.scheduleWifiOnly) R.string.download_scheduled_wifi
+                                else R.string.download_scheduled_any,
+                                java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(item.scheduledAtMs)),
+                            ),
+                            modifier = overflowMarquee(),
+                            minLines = 1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     if (!stacked) DownloadRowDetails(item, stacked = false)
                 }
                 if (selectionMode) AppCheckbox(selected, { onOpen() })
-                val actions = DownloadPresentation.actionsFor(item)
+                val actions = DownloadPresentation.actionsFor(item, LocalDownloadExtrasFlags.current)
                 val moreLabel = stringResource(R.string.download_more_actions)
                 if (!selectionMode) Box {
                     IconButton(
@@ -403,7 +442,10 @@ internal fun actionLabel(action: DownloadRowAction): String = stringResource(
         DownloadRowAction.RETRY -> R.string.retry
         DownloadRowAction.REDOWNLOAD -> R.string.download_redownload
         DownloadRowAction.OPEN -> R.string.download_open
-        DownloadRowAction.SHARE -> R.string.share
+        DownloadRowAction.SHARE -> R.string.download_share_file
+        DownloadRowAction.RENAME -> R.string.download_rename_note
+        DownloadRowAction.ADD_TO_PLAYLIST -> R.string.download_add_to_playlist
+        DownloadRowAction.SCHEDULE -> R.string.download_schedule
         DownloadRowAction.COPY_ID -> R.string.download_copy_id
         DownloadRowAction.DELETE -> R.string.download_delete
     },
@@ -455,6 +497,9 @@ internal fun actionIcon(action: DownloadRowAction): Int = when (action) {
     DownloadRowAction.RETRY, DownloadRowAction.REDOWNLOAD -> R.drawable.ic_replay
     DownloadRowAction.OPEN -> R.drawable.ic_play
     DownloadRowAction.SHARE -> R.drawable.ic_share
+    DownloadRowAction.RENAME -> R.drawable.ic_edit
+    DownloadRowAction.ADD_TO_PLAYLIST -> R.drawable.ic_queue_add
+    DownloadRowAction.SCHEDULE -> R.drawable.ic_schedule
     DownloadRowAction.COPY_ID -> R.drawable.ic_copy
     DownloadRowAction.CANCEL -> R.drawable.ic_close
     DownloadRowAction.DELETE -> R.drawable.ic_delete

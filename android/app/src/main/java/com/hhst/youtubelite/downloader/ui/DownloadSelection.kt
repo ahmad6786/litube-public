@@ -69,7 +69,7 @@ internal fun SelectableDownloads(
         }
     }
     deleting?.let { pending ->
-        DeleteDialog(onDismiss = { deleting = null }, onConfirm = { mode ->
+        DeleteDialog(onDismiss = { deleting = null }, toTrash = LocalDownloadExtrasFlags.current.trash && pending.all { it.phase == com.hhst.youtubelite.downloader.core.DownloadPhase.COMPLETE }, onConfirm = { mode ->
             pending.forEach { onRemove(it, mode) }
             deleting = null
             keys = emptyList()

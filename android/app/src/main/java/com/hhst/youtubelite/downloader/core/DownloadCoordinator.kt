@@ -168,7 +168,7 @@ class DownloadCoordinator(
         is DownloadTarget.Batch -> mapOf("target_type" to "batch", "batch_id" to target.batchId)
     }
 
-    suspend fun remove(target: DownloadTarget, mode: RemoveMode) {
+    suspend fun remove(target: DownloadTarget, mode: RemoveMode, keepArtwork: Boolean = false) {
         val effects = SideEffects()
         // Mod.19 item 4 (clarified): an explicit in-app delete removes
         // the cached thumbnail too — the deletion is intentional and
@@ -202,11 +202,45 @@ class DownloadCoordinator(
         }
         // mod.46 fix: this ran on whatever thread called remove() - the UI's
         // main thread - and deleteDisk touches the disk. Keep it off the caller.
-        withContext(Dispatchers.IO) {
+        // mod.62: a download going to the trash keeps its thumbnail, so
+        // restoring it brings the row back exactly as it was, offline too.
+        if (!keepArtwork) withContext(Dispatchers.IO) {
             thumbnails.forEach { YoutubeThumbnail.deleteDisk(it) }
             thumbnailVideoIds.forEach { YoutubeThumbnail.deleteThumbnailForVideo(it) }
         }
         applyEffects(effects)
+    }
+
+    /**
+     * mod.62, suggestion 9: bring a trashed download back. The trash is
+     * a record-only remove (files and thumbnail untouched), so restore
+     * only clears the removed flag; a download that was mid-transfer
+     * when trashed comes back paused, never as a phantom "running".
+     */
+    suspend fun restoreRemoved(target: DownloadTarget) {
+        repository.transact {
+            taskIds(target, ownedOnly = true).forEach { taskId ->
+                val task = getTask(taskId) ?: return@forEach
+                if (!task.removed) return@forEach
+                val interrupted = task.phase != DownloadPhase.COMPLETE &&
+                    task.status in setOf(
+                        DownloadStatus.RUNNING,
+                        DownloadStatus.PAUSING,
+                        DownloadStatus.WAITING_NETWORK,
+                        DownloadStatus.WAITING_SYSTEM,
+                        DownloadStatus.QUEUED,
+                    )
+                updateTask(
+                    task.copy(
+                        removed = false,
+                        status = if (interrupted) DownloadStatus.PAUSED else task.status,
+                        userPaused = if (interrupted) true else task.userPaused,
+                        executionGeneration = task.executionGeneration + 1,
+                        updatedAt = clock(),
+                    ),
+                )
+            }
+        }
     }
 
     suspend fun reportExecution(

@@ -40,7 +40,18 @@ data class DownloadItemUiState(
     val errorMessage: String? = null,
     val publishedUris: List<String> = emptyList(),
     val failedKinds: List<AssetKind> = emptyList(),
-)
+    /** mod.62: when the download was created (sort by download date). */
+    val createdAtMs: Long = 0L,
+    /** mod.62 suggestion 34: display name / note from the extras store. */
+    val displayName: String? = null,
+    val note: String? = null,
+    /** mod.62 suggestion 10: scheduled start time, 0 = none. */
+    val scheduledAtMs: Long = 0L,
+    val scheduleWifiOnly: Boolean = true,
+) {
+    /** What the row shows: the display name when set, else the original title. */
+    val shownTitle: String get() = displayName?.takeIf { it.isNotBlank() } ?: title
+}
 
 data class BatchUiState(
     val name: String,
@@ -121,6 +132,7 @@ object DownloadUiMapper {
                 ?: snapshot.task.errorMessage,
             publishedUris = assets.mapNotNull { it.publishedUri },
             failedKinds = assets.filter { it.failed }.map { it.kind },
+            createdAtMs = snapshot.task.createdAt,
         )
     }
 

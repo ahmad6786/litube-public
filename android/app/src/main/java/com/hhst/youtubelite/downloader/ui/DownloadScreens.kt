@@ -100,6 +100,10 @@ sealed class DownloadDest {
     data class Batch(val batchId: String) : DownloadDest()
     data object Settings : DownloadDest()
     data object History : DownloadDest()
+    // mod.62: trash bin (9) and local playlists (33).
+    data object Trash : DownloadDest()
+    data object Playlists : DownloadDest()
+    data class Playlist(val playlistId: String) : DownloadDest()
     data class Channel(val channelKey: String) : DownloadDest()
 }
 
@@ -118,6 +122,9 @@ fun DownloadManagerScreen(
                 is DownloadDest.Batch -> "batch:${d.batchId}"
                 DownloadDest.Settings -> "settings"
                 DownloadDest.History -> "history"
+                DownloadDest.Trash -> "trash"
+                DownloadDest.Playlists -> "playlists"
+                is DownloadDest.Playlist -> "playlist:${d.playlistId}"
                 is DownloadDest.Channel -> "channel:${d.channelKey}"
             }
         },
@@ -125,6 +132,9 @@ fun DownloadManagerScreen(
             when {
                 raw == "settings" -> DownloadDest.Settings
                 raw == "history" -> DownloadDest.History
+                raw == "trash" -> DownloadDest.Trash
+                raw == "playlists" -> DownloadDest.Playlists
+                raw.startsWith("playlist:") -> DownloadDest.Playlist(raw.removePrefix("playlist:"))
                 raw.startsWith("batch:") -> DownloadDest.Batch(raw.removePrefix("batch:"))
                 raw.startsWith("channel:") -> DownloadDest.Channel(raw.removePrefix("channel:"))
                 else -> DownloadDest.List
@@ -139,6 +149,11 @@ fun DownloadManagerScreen(
     val context = LocalContext.current
     val haptics: HapticsController = koinInject()
     var pendingDelete by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    // mod.62 dialog targets: rename/note (34), schedule (10), playlist (33), sort (6).
+    var renameTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    var scheduleTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    var playlistTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    var sortDialog by remember { mutableStateOf(false) }
     // Hoisted so returning from a batch detail restores the list scroll position.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // Keep one live snapshot while opening details/settings. A new cold Room
@@ -163,13 +178,60 @@ fun DownloadManagerScreen(
     // Hoisted (mod.19) so the app-bar title and the channel pane can
     // use the same groups as the list pane.
     val unknownChannel = stringResource(R.string.subs_downloads_unknown_channel)
+    // mod.62 extras state: per-download meta (display name, note, trash,
+    // schedule), local playlists, the chosen sort, and each feature's
+    // toggle. metaVersion bumps after every extras edit so rows, counts
+    // and panes re-read the store in the same session.
+    var metaVersion by remember { mutableIntStateOf(0) }
+    val extrasStore = com.hhst.youtubelite.downloader.additions.DownloadExtrasStore
+    val metaByTask = remember(metaVersion) { extrasStore.meta(context) }
+    val playlists = remember(metaVersion) { extrasStore.playlists(context) }
+    var sortMode by remember { mutableStateOf(extrasStore.sort(context)) }
+    val extrasManager = remember {
+        org.koin.core.context.GlobalContext.getOrNull()
+            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+    }
+    fun extrasEnabled(key: String, default: Boolean): Boolean =
+        extrasManager?.isEnabled(key) ?: default
+    val prefKeys = com.hhst.youtubelite.extension.PreferenceKeys
+    val sortEnabled = extrasEnabled(prefKeys.DOWNLOADS_SORT_ENABLED, true)
+    val trashEnabled = extrasEnabled(prefKeys.DOWNLOADS_TRASH_ENABLED, false)
+    val playlistsEnabled = extrasEnabled(prefKeys.DOWNLOADS_PLAYLISTS_ENABLED, true)
+    val extrasFlags = DownloadPresentation.ExtrasFlags(
+        share = extrasEnabled(prefKeys.DOWNLOADS_SHARE_ENABLED, true),
+        rename = extrasEnabled(prefKeys.DOWNLOADS_RENAME_ENABLED, true),
+        playlists = playlistsEnabled,
+        schedule = extrasEnabled(prefKeys.DOWNLOADS_SCHEDULE_ENABLED, true),
+        trash = trashEnabled,
+    )
+    fun enrich(item: DownloadItemUiState): DownloadItemUiState {
+        val meta = metaByTask[item.taskId] ?: return item
+        return item.copy(
+            displayName = meta.displayName,
+            note = meta.note,
+            scheduledAtMs = meta.scheduledAtMs,
+            scheduleWifiOnly = meta.scheduleWifiOnly,
+        )
+    }
     val searchText = searchQuery.trim().lowercase()
-    val items = remember(downloadItems.value, filter, searchText) {
+    val items = remember(downloadItems.value, filter, searchText, metaByTask) {
         val phases = DownloadPresentation.managerFilter(filter).phases
         downloadItems.value.orEmpty()
             .filter { phases == null || it.phase in phases }
-            .filter { searchText.isEmpty() || it.title.lowercase().contains(searchText) ||
-                it.author.orEmpty().lowercase().contains(searchText) }
+            // mod.62: search also matches the display name and the note.
+            .filter {
+                com.hhst.youtubelite.downloader.additions.DownloadExtrasLogic
+                    .matchesSearch(searchText, it.title, it.author, metaByTask[it.taskId])
+            }
+            .map { item ->
+                val meta = metaByTask[item.taskId]
+                if (meta == null) item else item.copy(
+                    displayName = meta.displayName,
+                    note = meta.note,
+                    scheduledAtMs = meta.scheduledAtMs,
+                    scheduleWifiOnly = meta.scheduleWifiOnly,
+                )
+            }
     }
     // Publish dates (real YouTube dates) drive the order inside each channel.
     // The app never stored them, so they are read once per video from its watch
@@ -205,9 +267,40 @@ fun DownloadManagerScreen(
             }
         }
     }
-    val groups = remember(items, batches, publishDates) {
-        groupDownloads(items, batches, unknownChannel, publishDates)
+    val groups = remember(items, batches, publishDates, sortMode, sortEnabled) {
+        groupDownloads(
+            items, batches, unknownChannel, publishDates,
+            sort = if (sortEnabled) sortMode
+            else com.hhst.youtubelite.downloader.additions.DownloadSort.PUBLISH_DATE,
+        )
     }
+    // Flat list order (grouping off) follows the same chosen sort.
+    val flatItems = remember(items, publishDates, sortMode, sortEnabled) {
+        if (!sortEnabled) items else
+            com.hhst.youtubelite.downloader.additions.sortDownloads(
+                items, sortMode,
+                publishMs = { publishDates[it.videoId] ?: 0L },
+                createdAtMs = { it.createdAtMs },
+                bytes = { downloadItemBytes(it) },
+                name = { it.shownTitle },
+            )
+    }
+    // Trashed downloads for the trash pane + header count. Only observed
+    // when the trash is on or still holds something, so the normal list
+    // keeps its single subscription.
+    val hasTrash = metaByTask.values.any { it.trashedAtMs > 0L }
+    val trashedFlow = remember(viewModel, trashEnabled, hasTrash) {
+        if (trashEnabled || hasTrash) viewModel.observeTrashed()
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+    val trashedRaw = trashedFlow.collectAsStateWithLifecycle(emptyList()).value
+    val trashedItems = remember(trashedRaw, metaByTask) {
+        trashedRaw.filter { (metaByTask[it.taskId]?.trashedAtMs ?: 0L) > 0L }
+            .map { enrich(it) }
+            .sortedByDescending { metaByTask[it.taskId]?.trashedAtMs ?: 0L }
+    }
+    // Expired trash is purged on open, whatever the toggle says now.
+    LaunchedEffect(Unit) { viewModel.purgeExpiredTrash(context) }
     // Downloads grouping toggle (Mod additions setting, default on):
     // grouped by channel / playlist / series, or the plain flat list.
     val extensionManager = remember {
@@ -363,7 +456,9 @@ fun DownloadManagerScreen(
             null -> DownloadTarget.Task(item.taskId)
             else -> DownloadTarget.Item(id)
         }
-        if (item.skipped && action != DownloadRowAction.DELETE && action != DownloadRowAction.COPY_ID) {
+        if (item.skipped && action != DownloadRowAction.DELETE &&
+            action != DownloadRowAction.COPY_ID && action != DownloadRowAction.RENAME &&
+            action != DownloadRowAction.ADD_TO_PLAYLIST && action != DownloadRowAction.SHARE) {
             return
         }
         if (action in listOf(DownloadRowAction.PAUSE, DownloadRowAction.RESUME, DownloadRowAction.CANCEL, DownloadRowAction.RETRY, DownloadRowAction.REDOWNLOAD))
@@ -378,13 +473,36 @@ fun DownloadManagerScreen(
                 // A downloaded video plays here, in this app's player; another app
                 // only opens it when there is nothing local to play.
                 val opened = com.hhst.youtubelite.player.additions.DownloadedVideoOpener.open(
-                    context, item.videoId, item.title, item.author, item.publishedUris,
+                    context, item.videoId, item.shownTitle, item.author, item.publishedUris,
                 )
                 if (!opened) openUri(context, item.publishedUris.firstOrNull())
             }
-            DownloadRowAction.SHARE -> shareUri(context, item.publishedUris.firstOrNull(), item.title)
+            // mod.62 suggestion 35: share the file(s) themselves, with
+            // their size in the chooser title.
+            DownloadRowAction.SHARE -> shareFiles(context, item)
+            DownloadRowAction.RENAME -> renameTarget = item
+            DownloadRowAction.ADD_TO_PLAYLIST -> playlistTarget = item
+            DownloadRowAction.SCHEDULE -> scheduleTarget = item
             DownloadRowAction.COPY_ID -> copyId(context, item.videoId)
             DownloadRowAction.DELETE -> pendingDelete = item
+        }
+    }
+
+    // mod.62 suggestion 9: with the trash on, deleting a finished
+    // download moves it to the trash (file kept, restorable); anything
+    // still downloading deletes exactly as before. With the trash off
+    // this is the old instant delete, unchanged.
+    val movedToTrashText = stringResource(R.string.download_moved_to_trash)
+    fun removeWithTrash(item: DownloadItemUiState, mode: RemoveMode) {
+        val finished = item.phase == DownloadPhase.COMPLETE ||
+            item.status == DownloadStatus.FAILED ||
+            item.status == DownloadStatus.CANCELLED
+        if (trashEnabled && finished) {
+            viewModel.moveToTrash(context, item)
+            metaVersion++
+            warmupScope.launch { snackbar.showSnackbar(movedToTrashText) }
+        } else {
+            viewModel.remove(item.target(), mode)
         }
     }
 
@@ -436,7 +554,11 @@ fun DownloadManagerScreen(
     }
 
     BackHandler {
-        if (dest != DownloadDest.List) dest = DownloadDest.List else onClose()
+        when (dest) {
+            is DownloadDest.Playlist -> dest = DownloadDest.Playlists
+            DownloadDest.List -> onClose()
+            else -> dest = DownloadDest.List
+        }
     }
 
     val appBar = rememberAppBarCollapseState(dest to filter,
@@ -453,6 +575,11 @@ fun DownloadManagerScreen(
                         when (val current = dest) {
                             DownloadDest.Settings -> stringResource(R.string.download_settings)
                             DownloadDest.History -> stringResource(R.string.download_history)
+                            DownloadDest.Trash -> stringResource(R.string.download_trash_title)
+                            DownloadDest.Playlists -> stringResource(R.string.download_playlists_title)
+                            is DownloadDest.Playlist -> playlists
+                                .firstOrNull { it.id == current.playlistId }?.name
+                                ?: stringResource(R.string.download_playlists_title)
                             is DownloadDest.Batch -> stringResource(R.string.download_batch_details)
                             is DownloadDest.Channel -> groups.firstOrNull { it.key == current.channelKey }?.channelName
                                 ?: stringResource(R.string.downloads)
@@ -494,13 +621,23 @@ fun DownloadManagerScreen(
             ) }
         },
     ) { padding ->
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalDownloadExtrasFlags provides extrasFlags,
+        ) {
         ConstrainedPage {
             when (val current = dest) {
                 DownloadDest.List -> DownloadListPane(
                     listState = listState,
                     downloadItems = downloadItems,
-                    items = items,
+                    items = flatItems,
                     groups = groups,
+                    sortLabel = if (sortEnabled) sortLabel(sortMode) else null,
+                    onSortClick = { sortDialog = true },
+                    playlistsCount = if (playlistsEnabled) playlists.size else null,
+                    onOpenPlaylists = { dest = DownloadDest.Playlists },
+                    trashCount = if (trashEnabled || trashedItems.isNotEmpty()) trashedItems.size else null,
+                    trashBytes = trashedItems.sumOf(::downloadItemBytes),
+                    onOpenTrash = { dest = DownloadDest.Trash },
                     filter = filter,
                     onFilter = { filter = it },
                     searchQuery = searchQuery,
@@ -510,7 +647,7 @@ fun DownloadManagerScreen(
                     avatars = channelAvatars,
                     onOpenBatch = { dest = DownloadDest.Batch(it) },
                     onOpenChannel = { dest = DownloadDest.Channel(it) },
-                    onRemove = { item, mode -> viewModel.remove(item.target(), mode) },
+                    onRemove = { item, mode -> removeWithTrash(item, mode) },
                     onAction = ::handle,
                     onOpenItem = { item -> openDownloaded(item, batches) { id -> dest = DownloadDest.Batch(id) } },
                     onDownloadPoster = ::downloadPoster,
@@ -526,7 +663,7 @@ fun DownloadManagerScreen(
                             onSearchQuery = { searchQuery = it },
                             onOpenBatch = { dest = DownloadDest.Batch(it) },
                             onOpen = { item -> openDownloaded(item, batches) { id -> dest = DownloadDest.Batch(id) } },
-                            onRemove = { item, mode -> viewModel.remove(item.target(), mode) },
+                            onRemove = { item, mode -> removeWithTrash(item, mode) },
                             onAction = ::handle,
                             onDownloadPoster = ::downloadPoster,
                         )
@@ -534,8 +671,15 @@ fun DownloadManagerScreen(
                         DownloadListPane(
                             listState = listState,
                             downloadItems = downloadItems,
-                            items = items,
+                            items = flatItems,
                             groups = groups,
+                            sortLabel = if (sortEnabled) sortLabel(sortMode) else null,
+                            onSortClick = { sortDialog = true },
+                            playlistsCount = if (playlistsEnabled) playlists.size else null,
+                            onOpenPlaylists = { dest = DownloadDest.Playlists },
+                            trashCount = if (trashEnabled || trashedItems.isNotEmpty()) trashedItems.size else null,
+                            trashBytes = trashedItems.sumOf(::downloadItemBytes),
+                            onOpenTrash = { dest = DownloadDest.Trash },
                             filter = filter,
                             onFilter = { filter = it },
                             searchQuery = searchQuery,
@@ -545,7 +689,7 @@ fun DownloadManagerScreen(
                             avatars = channelAvatars,
                             onOpenBatch = { dest = DownloadDest.Batch(it) },
                             onOpenChannel = { dest = DownloadDest.Channel(it) },
-                            onRemove = { item, mode -> viewModel.remove(item.target(), mode) },
+                            onRemove = { item, mode -> removeWithTrash(item, mode) },
                             onAction = ::handle,
                             onOpenItem = { item -> openDownloaded(item, batches) { id -> dest = DownloadDest.Batch(id) } },
                             onDownloadPoster = ::downloadPoster,
@@ -557,6 +701,7 @@ fun DownloadManagerScreen(
                     viewModel = viewModel,
                     padding = padding,
                     onAction = ::handle,
+                    metaByTask = metaByTask,
                 )
                 DownloadDest.Settings -> DownloadSettingsPane(
                     viewModel = viewModel,
@@ -569,21 +714,210 @@ fun DownloadManagerScreen(
                     onAction = ::handle,
                     snackbar = snackbar,
                 )
+                DownloadDest.Trash -> TrashPane(
+                    items = trashedItems,
+                    trashedAtByTask = metaByTask.mapValues { it.value.trashedAtMs },
+                    keepDays = extrasStore.trashDays(context),
+                    padding = padding,
+                    onRestore = { item ->
+                        viewModel.restoreFromTrash(context, item)
+                        metaVersion++
+                    },
+                    onDeleteForever = { item ->
+                        viewModel.deleteForever(context, item)
+                        metaVersion++
+                    },
+                    onEmptyTrash = {
+                        trashedItems.forEach { viewModel.deleteForever(context, it) }
+                        metaVersion++
+                    },
+                )
+                DownloadDest.Playlists -> PlaylistsPane(
+                    playlists = playlists,
+                    padding = padding,
+                    onOpen = { dest = DownloadDest.Playlist(it.id) },
+                    onCreate = { name ->
+                        extrasStore.savePlaylists(context, playlists + newLocalPlaylist(name))
+                        metaVersion++
+                    },
+                )
+                is DownloadDest.Playlist -> {
+                    val playlist = playlists.firstOrNull { it.id == current.playlistId }
+                    if (playlist == null) {
+                        PlaylistsPane(
+                            playlists = playlists,
+                            padding = padding,
+                            onOpen = { dest = DownloadDest.Playlist(it.id) },
+                            onCreate = { name ->
+                                extrasStore.savePlaylists(
+                                    context, playlists + newLocalPlaylist(name))
+                                metaVersion++
+                            },
+                        )
+                    } else {
+                        val byTask = items.associateBy { it.taskId }
+                        val playlistItems = playlist.taskIds.mapNotNull { byTask[it] }
+                        PlaylistDetailPane(
+                            playlist = playlist,
+                            items = playlistItems,
+                            padding = padding,
+                            onPlayAll = { shuffle ->
+                                com.hhst.youtubelite.player.additions.DownloadedVideoOpener
+                                    .openPlaylist(
+                                        context,
+                                        playlistItems.map { item ->
+                                            com.hhst.youtubelite.player.additions
+                                                .DownloadedVideoOpener.PlaylistEntry(
+                                                    item.videoId, item.shownTitle,
+                                                    item.author, item.publishedUris,
+                                                )
+                                        },
+                                        shuffle,
+                                    )
+                            },
+                            onOpenItem = { item ->
+                                openDownloaded(item, batches) { id ->
+                                    dest = DownloadDest.Batch(id)
+                                }
+                            },
+                            onAction = ::handle,
+                            onRemoveFromPlaylist = { item ->
+                                val logic = com.hhst.youtubelite.downloader.additions
+                                    .DownloadExtrasLogic
+                                extrasStore.savePlaylists(
+                                    context,
+                                    playlists.map {
+                                        if (it.id == playlist.id) {
+                                            logic.playlistRemove(it, item.taskId)
+                                        } else it
+                                    },
+                                )
+                                metaVersion++
+                            },
+                            onMove = { item, delta ->
+                                val logic = com.hhst.youtubelite.downloader.additions
+                                    .DownloadExtrasLogic
+                                extrasStore.savePlaylists(
+                                    context,
+                                    playlists.map {
+                                        if (it.id == playlist.id) {
+                                            logic.playlistMove(it, item.taskId, delta)
+                                        } else it
+                                    },
+                                )
+                                metaVersion++
+                            },
+                            onRenamePlaylist = { name ->
+                                extrasStore.savePlaylists(
+                                    context,
+                                    playlists.map {
+                                        if (it.id == playlist.id) it.copy(name = name) else it
+                                    },
+                                )
+                                metaVersion++
+                            },
+                            onDeletePlaylist = {
+                                extrasStore.savePlaylists(
+                                    context, playlists.filter { it.id != playlist.id })
+                                metaVersion++
+                                dest = DownloadDest.Playlists
+                            },
+                        )
+                    }
+                }
             }
+        }
         }
     }
 
     pendingDelete?.let { item ->
         DeleteDialog(
             onDismiss = { pendingDelete = null },
+            // mod.62: with the trash on, the dialog says the download
+            // goes to the trash first instead of vanishing.
+            toTrash = trashEnabled && (item.phase == DownloadPhase.COMPLETE ||
+                item.status == DownloadStatus.FAILED ||
+                item.status == DownloadStatus.CANCELLED),
             onConfirm = { mode ->
-                val target = when (val id = item.itemId) {
-                    null -> DownloadTarget.Task(item.taskId)
-                    else -> DownloadTarget.Item(id)
-                }
                 haptics.perform(HapticsController.Event.CONFIRM)
-                viewModel.remove(target, mode)
+                removeWithTrash(item, mode)
                 pendingDelete = null
+            },
+        )
+    }
+
+    // mod.62 dialogs: sort (6), rename/note (34), schedule (10), playlist (33).
+    if (sortDialog) {
+        SortDialog(
+            current = sortMode,
+            onDismiss = { sortDialog = false },
+            onPick = { picked ->
+                sortMode = picked
+                extrasStore.setSort(context, picked)
+                sortDialog = false
+            },
+        )
+    }
+    renameTarget?.let { item ->
+        RenameNoteDialog(
+            item = item,
+            onDismiss = { renameTarget = null },
+            onSave = { displayName, note ->
+                extrasStore.updateMeta(context, item.taskId) {
+                    it.copy(displayName = displayName, note = note)
+                }
+                metaVersion++
+                renameTarget = null
+            },
+        )
+    }
+    scheduleTarget?.let { item ->
+        val scheduledText = stringResource(R.string.download_scheduled_done)
+        val scheduleCancelledText = stringResource(R.string.download_schedule_cancelled)
+        ScheduleDialog(
+            item = item,
+            onDismiss = { scheduleTarget = null },
+            onSchedule = { triggerAtMs, wifiOnly ->
+                viewModel.scheduleDownloadLater(context, item.taskId, triggerAtMs, wifiOnly)
+                metaVersion++
+                scheduleTarget = null
+                warmupScope.launch { snackbar.showSnackbar(scheduledText) }
+            },
+            onCancelSchedule = {
+                viewModel.cancelSchedule(context, item.taskId)
+                metaVersion++
+                scheduleTarget = null
+                warmupScope.launch { snackbar.showSnackbar(scheduleCancelledText) }
+            },
+        )
+    }
+    playlistTarget?.let { item ->
+        val addedText = stringResource(R.string.download_playlist_added)
+        AddToPlaylistDialog(
+            item = item,
+            playlists = playlists,
+            onDismiss = { playlistTarget = null },
+            onAdd = { playlist ->
+                val logic = com.hhst.youtubelite.downloader.additions.DownloadExtrasLogic
+                extrasStore.savePlaylists(
+                    context,
+                    playlists.map {
+                        if (it.id == playlist.id) logic.playlistAdd(it, item.taskId) else it
+                    },
+                )
+                metaVersion++
+                playlistTarget = null
+                warmupScope.launch { snackbar.showSnackbar(addedText) }
+            },
+            onCreateAndAdd = { name ->
+                val logic = com.hhst.youtubelite.downloader.additions.DownloadExtrasLogic
+                extrasStore.savePlaylists(
+                    context,
+                    playlists + logic.playlistAdd(newLocalPlaylist(name), item.taskId),
+                )
+                metaVersion++
+                playlistTarget = null
+                warmupScope.launch { snackbar.showSnackbar(addedText) }
             },
         )
     }
@@ -608,6 +942,14 @@ private fun DownloadListPane(
     onAction: (DownloadItemUiState, DownloadRowAction) -> Unit,
     onOpenItem: (DownloadItemUiState) -> Unit,
     onDownloadPoster: (DownloadChannelGroup) -> Unit = {},
+    // mod.62 entries: sort (6), local playlists (33), trash (9).
+    sortLabel: String? = null,
+    onSortClick: () -> Unit = {},
+    playlistsCount: Int? = null,
+    onOpenPlaylists: () -> Unit = {},
+    trashCount: Int? = null,
+    trashBytes: Long = 0L,
+    onOpenTrash: () -> Unit = {},
 ) {
     val loaded = downloadItems.value
     // Total space used by downloads (mod.20 item 4): every downloaded
@@ -736,6 +1078,27 @@ private fun DownloadListPane(
             DownloadFilterChip(filter == ManagerFilter.COMPLETED, stringResource(R.string.download_filter_completed), compact = true) {
                 onFilter(ManagerFilter.COMPLETED)
             }
+            // mod.62: sort choice, local playlists and the trash bin,
+            // in the same chip row so the header stays compact.
+            if (sortLabel != null) {
+                DownloadFilterChip(false, stringResource(R.string.download_sort_chip, sortLabel), compact = true) {
+                    onSortClick()
+                }
+            }
+            if (playlistsCount != null) {
+                DownloadFilterChip(false, stringResource(R.string.download_playlists_chip, playlistsCount), compact = true) {
+                    onOpenPlaylists()
+                }
+            }
+            if (trashCount != null) {
+                DownloadFilterChip(
+                    false,
+                    stringResource(
+                        R.string.download_trash_chip, trashCount,
+                        DownloadPresentation.formatBytes(trashBytes)),
+                    compact = true,
+                ) { onOpenTrash() }
+            }
         }
         DownloadHairline()
         if (loaded == null) {
@@ -857,11 +1220,23 @@ private fun DownloadBatchPane(
     viewModel: DownloadViewModel,
     padding: PaddingValues,
     onAction: (DownloadItemUiState, DownloadRowAction) -> Unit,
+    metaByTask: Map<String, com.hhst.youtubelite.downloader.additions.DownloadMeta> = emptyMap(),
 ) {
     val batchFlow = remember(viewModel, batchId) { viewModel.observeBatch(batchId).map(::LoadedBatch) }
     val loaded = key(batchId) { batchFlow.collectAsStateWithLifecycle<LoadedBatch?>(null).value }
     val batch = loaded?.value
-    val items = batch?.items.orEmpty()
+    // mod.62: display name / note / schedule show here too.
+    val items = remember(batch, metaByTask) {
+        batch?.items.orEmpty().map { item ->
+            val meta = metaByTask[item.taskId] ?: return@map item
+            item.copy(
+                displayName = meta.displayName,
+                note = meta.note,
+                scheduledAtMs = meta.scheduledAtMs,
+                scheduleWifiOnly = meta.scheduleWifiOnly,
+            )
+        }
+    }
     val stats = batch?.stats
     Column(Modifier.fillMaxSize().padding(padding)) {
         Text(
@@ -935,7 +1310,7 @@ private fun DownloadBatchPane(
         } else {
             SelectableDownloads(items,
                 onOpen = { onAction(it, DownloadRowAction.OPEN) }, onAction = onAction,
-                onRemove = { item, mode -> viewModel.remove(item.target(), mode) })
+                onRemove = { item, mode -> removeWithTrash(item, mode) })
         }
     }
 
@@ -1104,7 +1479,9 @@ private fun DownloadSettingsPane(
             valueRange = DownloadSettings.MIN_CONNECTIONS.toFloat()..DownloadSettings.MAX_CONNECTIONS.toFloat(),
             steps = DownloadSettings.MAX_CONNECTIONS - DownloadSettings.MIN_CONNECTIONS - 1,
         )
-
+        DownloadHairline()
+        // mod.62: one toggle per new feature, organised in one section.
+        DownloadExtrasSettingsSection()
     }
 }
 
@@ -1211,6 +1588,7 @@ private fun SettingsRow(
 internal fun DeleteDialog(
     onDismiss: () -> Unit,
     onConfirm: (RemoveMode) -> Unit,
+    toTrash: Boolean = false,
 ) {
     var files by remember { mutableStateOf(false) }
     val haptic = com.hhst.youtubelite.ui.design.rememberHapticAction()
@@ -1220,14 +1598,19 @@ internal fun DeleteDialog(
         tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.download_delete)) },
         text = {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = DownloadTokens.MinTouch)
-                    .toggleable(value = files, role = Role.Checkbox,
-                        onValueChange = { haptic(); files = it }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = files, onCheckedChange = null)
-                Text(stringResource(R.string.download_delete_local_file), Modifier.padding(start = 8.dp))
+            if (toTrash) {
+                // mod.62: nothing vanishes yet; the file stays for restore.
+                Text(stringResource(R.string.download_delete_to_trash_hint))
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = DownloadTokens.MinTouch)
+                        .toggleable(value = files, role = Role.Checkbox,
+                            onValueChange = { haptic(); files = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = files, onCheckedChange = null)
+                    Text(stringResource(R.string.download_delete_local_file), Modifier.padding(start = 8.dp))
+                }
             }
         },
         confirmButton = {
@@ -1246,12 +1629,20 @@ private fun openUri(context: Context, uri: String?) {
     runCatching { context.startActivity(DownloadFileShare.viewIntent(parsed)) }
 }
 
-private fun shareUri(context: Context, uri: String?, title: String) {
-    val parsed = DownloadFileShare.parseOpenable(uri) ?: return
+/**
+ * mod.62 suggestion 35: share the downloaded file itself (all of its
+ * published files), real mime type, size in the chooser title so a
+ * large file is never sent by surprise. The original stays put.
+ */
+private fun shareFiles(context: Context, item: DownloadItemUiState) {
+    val uris = item.publishedUris.mapNotNull { DownloadFileShare.parseOpenable(it) }
+    if (uris.isEmpty()) return
+    val size = DownloadPresentation.formatBytes(downloadItemBytes(item))
+    val title = item.shownTitle + " (" + size + ")"
     runCatching {
         context.startActivity(
             Intent.createChooser(
-                DownloadFileShare.sendIntent(parsed, title),
+                DownloadFileShare.sendFilesIntent(uris, title, item.audioOnly),
                 title,
             ).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )

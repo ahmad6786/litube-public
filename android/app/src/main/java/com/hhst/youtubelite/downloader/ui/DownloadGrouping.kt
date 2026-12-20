@@ -111,14 +111,19 @@ fun groupDownloads(
     batches: Map<String, DownloadBatch>,
     unknownChannel: String,
     publishDates: Map<String, Long> = emptyMap(),
+    // mod.62 suggestion 6: the chosen order inside each channel/series.
+    // The default is the publish-date order that shipped before, so an
+    // untouched setting moves nothing; channel order stays Ahmad's own.
+    sort: com.hhst.youtubelite.downloader.additions.DownloadSort =
+        com.hhst.youtubelite.downloader.additions.DownloadSort.PUBLISH_DATE,
 ): List<DownloadChannelGroup> {
-    // Videos inside a channel are ordered by the date they went up on YouTube,
-    // not by when they were downloaded. A video whose date is not known yet
-    // keeps its place at the end instead of being guessed into the middle.
     fun ordered(list: List<DownloadItemUiState>): List<DownloadItemUiState> =
-        list.sortedWith(
-            compareByDescending<DownloadItemUiState> { (publishDates[it.videoId] ?: 0L) > 0L }
-                .thenByDescending { publishDates[it.videoId] ?: 0L },
+        com.hhst.youtubelite.downloader.additions.sortDownloads(
+            list, sort,
+            publishMs = { publishDates[it.videoId] ?: 0L },
+            createdAtMs = { it.createdAtMs },
+            bytes = { downloadItemBytes(it) },
+            name = { it.shownTitle },
         )
     val byChannel = linkedMapOf<String, MutableList<DownloadItemUiState>>()
     for (item in items) {
@@ -286,7 +291,7 @@ internal fun GroupedDownloads(
         }
     }
     deleting?.let { pending ->
-        DeleteDialog(onDismiss = { deleting = null }, onConfirm = { mode ->
+        DeleteDialog(onDismiss = { deleting = null }, toTrash = LocalDownloadExtrasFlags.current.trash && pending.all { it.phase == com.hhst.youtubelite.downloader.core.DownloadPhase.COMPLETE }, onConfirm = { mode ->
             pending.forEach { onRemove(it, mode) }
             deleting = null
             keys = emptyList()
@@ -415,7 +420,7 @@ internal fun DownloadChannelPane(
         }
     }
     deleting?.let { pending ->
-        DeleteDialog(onDismiss = { deleting = null }, onConfirm = { mode ->
+        DeleteDialog(onDismiss = { deleting = null }, toTrash = LocalDownloadExtrasFlags.current.trash && pending.all { it.phase == com.hhst.youtubelite.downloader.core.DownloadPhase.COMPLETE }, onConfirm = { mode ->
             pending.forEach { onRemove(it, mode) }
             deleting = null
             keys = emptyList()
