@@ -1293,7 +1293,7 @@
     <string name="settings_lock">Lock the app with a PIN</string>
     <string name="settings_lock_summary">Asks for your PIN when the app opens. Background playback and downloads keep running.</string>
     <string name="settings_lock_biometric">Allow fingerprint / phone lock</string>
-    <string name="settings_lock_biometric_summary">Unlock with the phone's own fingerprint, face or PIN instead of the app PIN.</string>
+    <string name="settings_lock_biometric_summary">Unlock with the phone\'s own fingerprint, face or PIN instead of the app PIN.</string>
     <string name="settings_lock_idle">Ask again after leaving</string>
     <string name="settings_lock_idle_summary">How long the app can stay in the background before it asks again.</string>
     <string name="settings_lock_idle_open">Only on a fresh open</string>
