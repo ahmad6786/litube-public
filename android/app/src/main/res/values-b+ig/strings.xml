@@ -227,6 +227,7 @@
     <string name="download_save_logos_partial">Saved %1$d of %2$d, %3$d could not be fetched</string>
     <string name="download_save_logos_done">Saved %1$d of %2$d</string>
     <string name="download_save_all_now">Save missing logos and video thumbnails</string>
+    <string name="download_save_missing_short">Save missing</string>
     <string name="download_save_all_progress">Logos %1$d of %2$d, video thumbnails %3$d of %4$d</string>
     <string name="download_save_all_done">Saved logos %1$d of %2$d and video thumbnails %3$d of %4$d</string>
     <string name="download_save_all_partial">Saved logos %1$d of %2$d and thumbnails %3$d of %4$d, %5$d could not be fetched</string>

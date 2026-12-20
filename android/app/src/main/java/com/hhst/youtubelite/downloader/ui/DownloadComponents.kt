@@ -122,13 +122,14 @@ fun DownloadCapsuleButton(
     enabled: Boolean = true,
     contentDescription: String? = null,
     iconRes: Int = 0,
+    compact: Boolean = false,
 ) {
     val desc = contentDescription ?: text
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .heightIn(min = DownloadTokens.MinTouch)
+            .heightIn(min = if (compact) 36.dp else DownloadTokens.MinTouch)
             .semantics { this.contentDescription = desc },
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
@@ -136,7 +137,8 @@ fun DownloadCapsuleButton(
             contentColor = MaterialTheme.colorScheme.surface,
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = if (compact) PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            else PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
         if (iconRes != 0) {
             Icon(
@@ -146,7 +148,9 @@ fun DownloadCapsuleButton(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+        Text(text, fontWeight = FontWeight.Medium,
+            fontSize = if (compact) 12.sp else 14.sp,
+            lineHeight = if (compact) 16.sp else 20.sp, maxLines = 1)
     }
 }
 

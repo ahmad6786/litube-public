@@ -650,73 +650,69 @@ private fun DownloadListPane(
             .fillMaxSize()
             .padding(padding),
     ) {
-        Text(
-            text = totalSizeText,
-            modifier = Modifier.fillMaxWidth()
-                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, top = 8.dp, bottom = 4.dp),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Text(
-            text = logosSavedText,
-            modifier = Modifier.fillMaxWidth()
-                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, bottom = 4.dp),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = thumbsSavedText,
-            modifier = Modifier.fillMaxWidth()
-                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, bottom = 4.dp),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // mod.60: compact header - size and both counters in two small
+        // lines beside a small save button, so the channel list gets
+        // the screen back. Counters and button behaviour unchanged.
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, bottom = 8.dp),
+                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = totalSizeText + "  •  " + logosSavedText,
+                    fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = thumbsSavedText,
+                    fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (logoState.running) {
+                    Text(
+                        text = stringResource(
+                            R.string.download_save_all_progress,
+                            logoState.saved, logoState.total,
+                            logoState.thumbsSaved, logoState.thumbsTotal,
+                        ),
+                        fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (logoState.total > 0 || logoState.thumbsTotal > 0) {
+                    Text(
+                        text = if (logoState.failed > 0 || logoState.thumbsFailed > 0) {
+                            stringResource(
+                                R.string.download_save_all_partial,
+                                logoState.saved, logoState.total,
+                                logoState.thumbsSaved, logoState.thumbsTotal,
+                                logoState.failed + logoState.thumbsFailed,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.download_save_all_done,
+                                logoState.saved, logoState.total,
+                                logoState.thumbsSaved, logoState.thumbsTotal,
+                            )
+                        },
+                        fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.size(8.dp))
+            if (logoState.running) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
+            }
             DownloadCapsuleButton(
-                text = stringResource(R.string.download_save_all_now),
+                text = stringResource(R.string.download_save_missing_short),
                 onClick = { logoBackfill.start() },
                 enabled = !logoState.running,
+                contentDescription = stringResource(R.string.download_save_all_now),
+                compact = true,
             )
-            if (logoState.running) {
-                Spacer(Modifier.size(10.dp))
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.size(8.dp))
-                Text(
-                    text = stringResource(
-                        R.string.download_save_all_progress,
-                        logoState.saved, logoState.total,
-                        logoState.thumbsSaved, logoState.thumbsTotal,
-                    ),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (logoState.total > 0 || logoState.thumbsTotal > 0) {
-                Spacer(Modifier.size(10.dp))
-                Text(
-                    text = if (logoState.failed > 0 || logoState.thumbsFailed > 0) {
-                        stringResource(
-                            R.string.download_save_all_partial,
-                            logoState.saved, logoState.total,
-                            logoState.thumbsSaved, logoState.thumbsTotal,
-                            logoState.failed + logoState.thumbsFailed,
-                        )
-                    } else {
-                        stringResource(
-                            R.string.download_save_all_done,
-                            logoState.saved, logoState.total,
-                            logoState.thumbsSaved, logoState.thumbsTotal,
-                        )
-                    },
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
         DownloadSearchField(
             query = searchQuery,
@@ -728,7 +724,7 @@ private fun DownloadListPane(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, top = 4.dp, bottom = 12.dp),
+                .padding(start = DownloadTokens.PageInset, end = DownloadTokens.PageInset, top = 4.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DownloadFilterChip(filter == ManagerFilter.ALL, stringResource(R.string.download_filter_all), compact = true) {

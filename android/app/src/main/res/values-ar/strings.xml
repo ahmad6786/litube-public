@@ -237,6 +237,7 @@
     <string name="download_save_logos_partial">اتحفظ %1$d من %2$d، و %3$d ماتحفظوش</string>
     <string name="download_save_logos_done">اتحفظ %1$d من %2$d</string>
     <string name="download_save_all_now">احفظ اللوجوهات وصور الفيديوهات الناقصة</string>
+    <string name="download_save_missing_short">احفظ الناقص</string>
     <string name="download_save_all_progress">لوجوهات %1$d من %2$d، صور فيديوهات %3$d من %4$d</string>
     <string name="download_save_all_done">اتحفظ لوجوهات %1$d من %2$d وصور فيديوهات %3$d من %4$d</string>
     <string name="download_save_all_partial">اتحفظ لوجوهات %1$d من %2$d وصور %3$d من %4$d، و%5$d ماتحفظوش</string>
