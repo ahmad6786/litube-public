@@ -634,18 +634,146 @@ class DownloadTransportImplTest {
         })
     }
 
+    // mod.66: chunks of one component download in parallel lanes.
+    private fun rangeDispatcher(
+        body: ByteArray,
+        failStarts: MutableSet<Long> = mutableSetOf(),
+        forbiddenStarts: Set<Long> = emptySet(),
+        delayMillis: Long = 0,
+        active: java.util.concurrent.atomic.AtomicInteger? = null,
+        maxActive: java.util.concurrent.atomic.AtomicInteger? = null,
+    ) = object : okhttp3.mockwebserver.Dispatcher() {
+        override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+            val range = request.getHeader("Range")!!.removePrefix("bytes=").split("-")
+            val start = range[0].toLong(); val end = range[1].toLong()
+            if (request.path?.startsWith("/old") == true && start in forbiddenStarts) {
+                return MockResponse().setResponseCode(403)
+            }
+            if (start in failStarts) return MockResponse().setResponseCode(500)
+            val now = active?.incrementAndGet() ?: 0
+            if (maxActive != null) {
+                var seen = maxActive.get()
+                while (now > seen && !maxActive.compareAndSet(seen, now)) seen = maxActive.get()
+            }
+            try {
+                if (delayMillis > 0) Thread.sleep(delayMillis)
+                return MockResponse().setResponseCode(206)
+                    .addHeader("Content-Range", "bytes $start-$end/${body.size}")
+                    .addHeader("Content-Length", "${end - start + 1}")
+                    .setBody(okio.Buffer().write(body.copyOfRange(start.toInt(), end.toInt() + 1)))
+            } finally {
+                active?.decrementAndGet()
+            }
+        }
+    }
+
+    @Test
+    fun parallelChunks_runInLanesAndCheckpointEveryChunk() = runBlocking {
+        val body = ByteArray(64) { it.toByte() }
+        val active = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxActive = java.util.concurrent.atomic.AtomicInteger(0)
+        server.dispatcher = rangeDispatcher(body, delayMillis = 150, active = active, maxActive = maxActive)
+        val dest = File(dir, "parallel.part")
+        val chunks = mutableListOf<DownloadChunk>()
+        val result = transport(chunkBytes = 8, lanes = 4).downloadComponent(
+            "t1", 0, component(64), source(64), dest, emptyList(),
+            onChunk = { synchronized(chunks) { chunks += it }; true },
+        )
+        assertEquals(TransferResult.Completed, result)
+        assertTrue("expected parallel lanes, max was ${maxActive.get()}", maxActive.get() >= 3)
+        assertEquals(8, chunks.count { it.verified })
+        assertTrue(body.contentEquals(dest.readBytes()))
+    }
+
+    @Test
+    fun parallelFailure_resumeFetchesOnlyMissingChunks() = runBlocking {
+        val body = ByteArray(64) { (it * 3).toByte() }
+        val failStarts = mutableSetOf(24L)
+        server.dispatcher = rangeDispatcher(body, failStarts = failStarts)
+        val dest = File(dir, "resume-parallel.part")
+        val chunks = mutableListOf<DownloadChunk>()
+        val transfer = transport(chunkBytes = 8, lanes = 4)
+        val first = transfer.downloadComponent(
+            "t1", 0, component(64), source(64), dest, emptyList(),
+            onChunk = { synchronized(chunks) { chunks += it }; true },
+        )
+        assertTrue(first is TransferResult.Failed)
+        val verified = synchronized(chunks) { chunks.filter { it.verified }.distinctBy { it.startByte } }
+        assertTrue(verified.isNotEmpty())
+        assertTrue(verified.none { it.startByte == 24L })
+        failStarts.clear()
+        repeat(server.requestCount) { server.takeRequest() }
+        val requestsBefore = server.requestCount
+        val second = transfer.downloadComponent(
+            "t1", 0, component(64), source(64), dest, verified,
+            onChunk = { true },
+        )
+        assertEquals(TransferResult.Completed, second)
+        assertTrue(body.contentEquals(dest.readBytes()))
+        val resumedRanges = (requestsBefore until server.requestCount).map {
+            server.takeRequest().getHeader("Range")
+        }
+        val verifiedRanges = verified.map { "bytes=${it.startByte}-${it.endByte}" }.toSet()
+        assertTrue("resume re-fetched verified ranges: $resumedRanges", resumedRanges.none { it in verifiedRanges })
+    }
+
+    @Test
+    fun parallelForbidden_refreshesLinkAndKeepsVerifiedChunks() = runBlocking {
+        val body = ByteArray(64) { (it + 1).toByte() }
+        server.dispatcher = rangeDispatcher(body, forbiddenStarts = setOf(8L, 16L, 24L, 32L, 40L, 48L, 56L))
+        var recoveries = 0
+        val transfer = transport(
+            chunkBytes = 8, lanes = 4,
+            forbidden = ForbiddenRecovery { _, _, _ ->
+                recoveries++
+                RecoveredSource(
+                    source(64).copy(url = server.url("/new").toString()),
+                    needsRedownload = false, exhausted = false,
+                )
+            },
+        )
+        val dest = File(dir, "forbidden-parallel.part")
+        val result = transfer.downloadComponent(
+            "t1", 0, component(64),
+            source(64).copy(url = server.url("/old").toString()),
+            dest, emptyList(), onChunk = { true },
+        )
+        assertEquals(TransferResult.Completed, result)
+        assertEquals(1, recoveries)
+        assertTrue(body.contentEquals(dest.readBytes()))
+    }
+
+    @Test
+    fun rangeIgnored_probeFallsBackWithoutParallelStorm() = runBlocking {
+        val body = ByteArray(64) { 5 }
+        repeat(2) {
+            server.enqueue(MockResponse().setResponseCode(200)
+                .addHeader("Content-Length", "64")
+                .setBody(okio.Buffer().write(body)))
+        }
+        val dest = File(dir, "ignored-range.part")
+        val result = transport(chunkBytes = 8, lanes = 4).downloadComponent(
+            "t1", 0, component(64), source(64), dest, emptyList(), onChunk = { true },
+        )
+        assertEquals(TransferResult.Completed, result)
+        assertEquals(64, dest.length().toInt())
+        assertEquals(2, server.requestCount)
+    }
+
     private fun transport(
         chunkBytes: Long = 4L * 1024 * 1024,
         sleeper: DownloadSleeper = DownloadSleeper { },
         forbidden: ForbiddenRecovery? = null,
         network: NetworkMonitor = AssumeAvailableNetwork,
+        lanes: Int = 1,
     ) = DownloadTransportImpl(
-        client = DownloadHttpClients.create(),
+        client = DownloadHttpClients.create(maxRequests = maxOf(4, lanes)),
         network = network,
         chunkBytes = chunkBytes,
         sleeper = sleeper,
         forbidden = forbidden,
         random = kotlin.random.Random(0),
+        parallelChunksProvider = { lanes },
     )
 
     private fun component(bytes: Long?) = InputComponent(

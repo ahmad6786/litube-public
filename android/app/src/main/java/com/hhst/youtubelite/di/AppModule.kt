@@ -254,6 +254,8 @@ val appModule = module {
             fallback = ForbiddenRecovery { taskId, generation, identity ->
                 get<DownloadResolverImpl>().backupSource(taskId, generation, identity)
             },
+            // mod.66: chunk lanes follow the «عدد الاتصالات» setting live.
+            parallelChunksProvider = { prefs.maxConnections() },
         )
     }
     single<DownloadTransport> { get<DownloadTransportImpl>() }

@@ -41,6 +41,13 @@ import kotlin.random.Random
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 fun interface DownloadSleeper {
     suspend fun sleep(millis: Long)
@@ -70,13 +77,18 @@ class DownloadTransportImpl(
     private val forbidden: ForbiddenRecovery? = null,
     private val mediaRequests: YoutubeMediaRequests? = null,
     private val fallback: ForbiddenRecovery? = null,
+    /** mod.66: how many chunks of one component may download at once.
+     *  Wired to the «عدد الاتصالات» setting; the shared connection limiter
+     *  still caps the total across every running download. */
+    private val parallelChunksProvider: () -> Int = { 1 },
 ) : DownloadTransport {
 
-    private val calls = ConcurrentHashMap<String, Call>()
+    private val calls = ConcurrentHashMap<String, MutableSet<Call>>()
     private val connectionLimiter = DownloadHttpClients.connectionLimiter(client)
 
     override fun cancelInFlight(taskId: String) {
-        calls[taskId]?.let { call ->
+        // mod.66: one task may hold several chunk calls at once.
+        calls[taskId]?.toList()?.forEach { call ->
             call.cancel()
             connectionLimiter.cancelWaiting(call)
         }
@@ -227,42 +239,158 @@ class DownloadTransportImpl(
             return fetchFull(taskId, component, plan, dest, source, onProgress, onChunk)
         }
         val size = chunkBytes.coerceIn(1L, 10L * 1024 * 1024)
-        var offset = 0L
         val planned: Long = knownTotal
-        while (offset < planned) {
+
+        // mod.66: ranges still missing, after subtracting every verified
+        // chunk already on disk. Resume therefore never re-fetches a
+        // verified range, whatever lane count the previous run used.
+        fun missingRanges(): List<LongRange> {
+            val keptRanges = synchronized(kept) {
+                kept.filter { it.verified && it.receivedBytes > 0L }
+                    .map { it.startByte.coerceAtLeast(0L)..minOf(it.endByte, planned - 1L) }
+                    .filter { it.first <= it.last }
+                    .sortedBy { it.first }
+            }
+            val missing = mutableListOf<LongRange>()
+            var cursor = 0L
+            for (range in keptRanges) {
+                if (range.first > cursor) missing += cursor..range.first - 1L
+                cursor = maxOf(cursor, range.last + 1L)
+                if (cursor >= planned) break
+            }
+            if (cursor < planned) missing += cursor..planned - 1L
+            return missing.flatMap { interval ->
+                generateSequence(interval.first) { it + size }
+                    .takeWhile { it <= interval.last }
+                    .map { it..minOf(it + size, interval.last + 1L) - 1L }
+                    .toList()
+            }
+        }
+
+        // Callbacks write download state; keep them one at a time even
+        // when several chunk lanes report together.
+        val callbackMutex = Mutex()
+        val progress: suspend (DownloadChunk, Long?) -> Boolean = { chunk, total ->
+            callbackMutex.withLock { onProgress(chunk, total) }
+        }
+        val chunkDone: suspend (DownloadChunk) -> Boolean = { chunk ->
+            callbackMutex.withLock { onChunk(chunk) }
+        }
+
+        // One range. Null means it landed and was checkpointed; anything
+        // else is the result the caller should return.
+        suspend fun fetchOne(range: LongRange): TransferResult? {
             coroutineContext.ensureActive()
             if (DownloadNetworkPolicy.waitingNetwork(wifiOnlyProvider(), network.current())) {
                 return TransferResult.WaitingNetwork
             }
-            val end = minOf(offset + size, planned) - 1L
-            val existing = kept.firstOrNull { it.startByte == offset && it.verified }
-            if (existing != null) {
-                offset = existing.endByte + 1L
-                continue
-            }
-            val request = DownloadRequestFactory.build(plan, offset, end, cookies, mediaRequests)
-            when (val outcome = executeAndWrite(taskId, request, dest, offset, end, plan.rangeMode, planned,
-                component.id, onProgress)) {
+            val request = DownloadRequestFactory.build(plan, range.first, range.last, cookies, mediaRequests)
+            return when (val outcome = executeAndWrite(taskId, request, dest, range.first, range.last,
+                plan.rangeMode, planned, component.id, progress)) {
                 is WriteOutcome.Ok -> {
                     if (outcome.received <= 0L) {
-                        offset = maxOf(offset, outcome.end + 1L)
-                        if (offset >= planned) break else continue
+                        null
+                    } else {
+                        val chunk = checkpoint(component.id, dest, range.first, outcome.end, outcome.received)
+                        synchronized(kept) {
+                            kept.removeAll { it.startByte == chunk.startByte }
+                            kept.add(chunk)
+                        }
+                        if (!chunkDone(chunk)) TransferResult.Paused else null
                     }
-                    val chunk = checkpoint(component.id, dest, offset, outcome.end, outcome.received)
-                    kept.removeAll { it.startByte == chunk.startByte }
-                    kept.add(chunk)
-                    if (!onChunk(chunk)) return TransferResult.Paused
-                    offset = outcome.end + 1L
-                    if (offset >= planned) break
                 }
-                is WriteOutcome.FallbackFull -> return TransferResult.Failed("fallback-full")
-                is WriteOutcome.Http -> return httpResult(outcome.code, outcome.retryAfter)
-                is WriteOutcome.Eof -> return TransferResult.Failed("early-eof")
-                is WriteOutcome.Cancelled -> return TransferResult.Paused
-                is WriteOutcome.Failed -> return TransferResult.Failed(outcome.reason)
+                is WriteOutcome.FallbackFull -> TransferResult.Failed("fallback-full")
+                is WriteOutcome.Http -> httpResult(outcome.code, outcome.retryAfter)
+                is WriteOutcome.Eof -> TransferResult.Failed("early-eof")
+                is WriteOutcome.Cancelled -> TransferResult.Paused
+                is WriteOutcome.Failed -> TransferResult.Failed(outcome.reason)
             }
         }
-        return TransferResult.Completed
+
+        suspend fun fetchSequentially(ranges: List<LongRange>): TransferResult? {
+            for (range in ranges) {
+                fetchOne(range)?.let { return it }
+            }
+            return null
+        }
+
+        var missing = missingRanges()
+        if (missing.isEmpty()) return TransferResult.Completed
+        val lanes = if (plan.rangeMode == DownloadRangeMode.NONE) {
+            1
+        } else {
+            parallelChunksProvider()
+                .coerceIn(DownloadSettings.MIN_CONNECTIONS, DownloadSettings.MAX_CONNECTIONS)
+        }
+        if (lanes <= 1 || missing.size <= 1) {
+            return fetchSequentially(missing) ?: TransferResult.Completed
+        }
+
+        // Probe with the first missing range on its own: a server that
+        // ignores Range (or refuses the link) is found out by one request,
+        // not by a parallel storm, and the old sequential/full fallback
+        // then takes over exactly as before mod.66.
+        fetchOne(missing.first())?.let { return it }
+        missing = missingRanges()
+        if (missing.isEmpty()) return TransferResult.Completed
+        val workers = minOf(lanes, missing.size)
+        if (workers <= 1) {
+            return fetchSequentially(missing) ?: TransferResult.Completed
+        }
+
+        val nextIndex = AtomicInteger(0)
+        val failure = AtomicReference<TransferResult?>(null)
+        val thrown = AtomicReference<Throwable?>(null)
+        coroutineScope {
+            val jobs = List(workers) {
+                launch(Dispatchers.IO) {
+                    while (failure.get() == null && thrown.get() == null) {
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= missing.size) break
+                        try {
+                            val result = fetchOne(missing[index])
+                            if (result != null) {
+                                failure.compareAndSet(null, result)
+                                break
+                            }
+                        } catch (cancelled: CancellationException) {
+                            if (failure.get() == null && thrown.get() == null) throw cancelled
+                            break
+                        } catch (error: Throwable) {
+                            thrown.compareAndSet(null, error)
+                            break
+                        }
+                    }
+                }
+            }
+            // First failure stops the other lanes; their partial ranges stay
+            // unverified on disk and are simply re-fetched on resume, while
+            // every checkpointed chunk stays in kept.
+            while (jobs.any { it.isActive }) {
+                if (failure.get() != null || thrown.get() != null) {
+                    jobs.forEach { it.cancel() }
+                    break
+                }
+                delay(20L)
+            }
+            jobs.forEach { it.join() }
+        }
+        thrown.get()?.let { throw it }
+        val parallelFailure = failure.get() ?: return TransferResult.Completed
+        // A server that accepted the probe but refuses parallel ranges
+        // (403/416/range mismatch only once lanes multiply) gets one plain
+        // sequential pass over what is still missing instead of a failed
+        // download. 429 is excluded: its Retry-After must be honoured by
+        // the outer retry, not hammered sequentially.
+        val refusal = (parallelFailure as? TransferResult.Failed)?.reason
+        if (refusal == "403" || refusal == "http-416" || refusal == "range-mismatch") {
+            val remaining = missingRanges()
+            if (remaining.isNotEmpty()) {
+                return fetchSequentially(remaining) ?: TransferResult.Completed
+            }
+            return TransferResult.Completed
+        }
+        return parallelFailure
     }
 
     private suspend fun fetchFull(
@@ -365,7 +493,7 @@ class DownloadTransportImpl(
     ): WriteOutcome {
         val diagnostic = coroutineContext[DiagnosticCoroutineContext]?.diagnostic ?: DiagnosticContext(taskId = taskId)
         val call = client.newCall(DiagnosticNetwork.tag(request, diagnostic))
-        calls[taskId] = call
+        calls.computeIfAbsent(taskId) { ConcurrentHashMap.newKeySet() }.add(call)
         try {
             return connectionLimiter.withConnection(call) {
                 executeAndWriteAdmitted(call, request, dest, requestedStart, requestedEnd, rangeMode,
@@ -376,7 +504,7 @@ class DownloadTransportImpl(
             if (call.isCanceled()) return WriteOutcome.Cancelled
             throw cancelled
         } finally {
-            calls.remove(taskId, call)
+            calls[taskId]?.remove(call)
         }
     }
 
@@ -590,8 +718,7 @@ class DownloadTransportImpl(
     }
 
     private fun isCancelled(taskId: String, error: IOException): Boolean {
-        val call = calls[taskId]
-        return call?.isCanceled() == true ||
+        return calls[taskId]?.any { it.isCanceled() } == true ||
             error.message?.contains("Canceled", ignoreCase = true) == true
     }
 
