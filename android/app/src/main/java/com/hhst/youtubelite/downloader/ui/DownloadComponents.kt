@@ -35,8 +35,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -389,8 +391,21 @@ private fun DownloadRowDetails(item: DownloadItemUiState, stacked: Boolean) {
             lineHeight = 16.sp,
         )
         if (!item.audioOnly && item.fullyDownloaded && failure == null) {
-            val watch = com.hhst.youtubelite.player.additions.WatchProgress
-                .get(androidx.compose.ui.platform.LocalContext.current, item.videoId)
+            // mod.68: re-read the saved position when the screen resumes
+            // (returning from the player), so the bar updates in place
+            // instead of waiting for the list to be rebuilt.
+            var resumeVersion by remember { mutableIntStateOf(0) }
+            val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(lifecycle) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeVersion++
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
+            val watch = remember(item.videoId, resumeVersion) {
+                com.hhst.youtubelite.player.additions.WatchProgress.get(context, item.videoId)
+            }
             if (watch != null && watch.positionMs > 0L) {
                 Spacer(Modifier.height(6.dp))
                 androidx.compose.foundation.layout.Box(

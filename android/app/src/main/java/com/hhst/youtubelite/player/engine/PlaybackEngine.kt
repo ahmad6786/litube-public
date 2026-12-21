@@ -633,6 +633,11 @@ class PlaybackEngine(
                             sponsorBlock.currentSegments,
                         )
                     }
+                    // mod.68: save the landing position at once, forward or
+                    // backward. The ticker only runs while playing and the
+                    // pause hook already fired, so a paused seek back used
+                    // to keep the old forward point until some later save.
+                    persistPosition()
                 }
                 publish()
             }
@@ -2422,7 +2427,15 @@ class PlaybackEngine(
             appContext, videoId, p.currentPosition.coerceAtLeast(0L), p.duration,
         )
         when (PlaybackProgress.write(p.currentPosition, p.duration, ended)) {
-            PlaybackProgress.Write.CLEAR -> cache.invalidate(progressKey(videoId))
+            PlaybackProgress.Write.CLEAR -> {
+                cache.invalidate(progressKey(videoId))
+                // mod.68: the card bar follows the same last position; a
+                // seek back to the start clears it too instead of leaving
+                // the old forward bar behind. Finishing keeps its full bar.
+                if (!ended && p.currentPosition <= PlaybackProgress.SAFE_ZONE_MS) {
+                    com.hhst.youtubelite.player.additions.WatchProgress.clear(appContext, videoId)
+                }
+            }
             PlaybackProgress.Write.SAVE ->
                 if (prefs.isEnabled(PreferenceKeys.REMEMBER_LAST_POSITION)) {
                     cache.put(

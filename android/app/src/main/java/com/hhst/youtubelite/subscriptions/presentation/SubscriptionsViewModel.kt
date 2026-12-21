@@ -155,6 +155,13 @@ class SubscriptionsViewModel(
     fun onAppOpen() {
         refreshAdditions()
         onForeground()
+        // mod.68: returning from the player lands here (onResume). The
+        // feed itself may stay fresh for 30 minutes (mod.60), but the
+        // watch-progress bars must reflect what was just watched at once,
+        // without leaving the channel. Local cache read only, no network.
+        (_uiState.value.content as? SubscriptionsContent.Feed)?.page?.items?.let {
+            refreshProgress(it, force = true)
+        }
         // Mod.32: the logo pass is retried on every app open (Wi-Fi only, and
         // rate-limited), not only from the directory load it used to skip.
         maybeSyncChannelLogos()
@@ -674,10 +681,17 @@ class SubscriptionsViewModel(
      * are stored per video (the cache key holds the video id) with the
      * stock 3-day TTL, so more than one video keeps its progress. Only
      * mid-roll positions are ever stored, so a fraction outside (0, 1)
-     * is skipped. Read once per video per session (progressById); the
-     * cache read runs on IO and never blocks the feed.
+     * is skipped. Read once per video per session (progressById) on feed
+     * loads; [force] (mod.68, returning from the player) re-reads every
+     * loaded video and replaces the bar — including clearing it when the
+     * saved point is gone — so the card updates in place instead of
+     * waiting for another channel/feed load. The cache read runs on IO
+     * and never blocks the feed; it is a local read, no network.
      */
-    private fun refreshProgress(items: List<com.hhst.youtubelite.home.domain.FeedItem.Video>) {
+    private fun refreshProgress(
+        items: List<com.hhst.youtubelite.home.domain.FeedItem.Video>,
+        force: Boolean = false,
+    ) {
         val cache = jsonCache ?: return
         // Mod.20 item 7: the Continue watching row reads the same
         // progress data as the bar, so the cache is read while either
@@ -686,7 +700,7 @@ class SubscriptionsViewModel(
         if (!_uiState.value.progressEnabled && !_uiState.value.continueWatchingEnabled) return
         val known = synchronized(progressById) { progressById.keys.toSet() }
         val wanted = items
-            .filter { it.progress == null && it.id !in known && !it.live }
+            .filter { (force || (it.progress == null && it.id !in known)) && !it.live }
             .mapNotNull { video -> parseDurationSeconds(video.duration)?.let { video.id to it } }
         if (wanted.isEmpty()) return
         progressJob = viewModelScope.launch(Dispatchers.IO) {
@@ -704,12 +718,24 @@ class SubscriptionsViewModel(
                 val fraction = (positionMs.toFloat() / (durationSec * 1000f)).coerceIn(0f, 1f)
                 if (fraction > 0.01f && fraction < 0.99f) found[id] = fraction
             }
-            if (found.isEmpty()) return@launch
-            synchronized(progressById) { progressById.putAll(found) }
+            if (found.isEmpty() && !force) return@launch
+            synchronized(progressById) {
+                if (force) wanted.forEach { (id, _) -> progressById.remove(id) }
+                progressById.putAll(found)
+            }
+            val wantedIds = wanted.mapTo(mutableSetOf()) { it.first }
             _uiState.update { state ->
                 val feed = state.content as? SubscriptionsContent.Feed ?: return@update state
                 state.copy(content = feed.copy(page = feed.page.copy(items = feed.page.items.map { item ->
-                    if (item.id in found && item.progress == null) item.copy(progress = found[item.id]) else item
+                    when {
+                        item.id in found && (force || item.progress == null) ->
+                            item.copy(progress = found[item.id])
+                        // mod.68: forced re-read with no saved point left
+                        // (seek back to start / finished) clears the bar.
+                        force && item.id in wantedIds && item.progress != null ->
+                            item.copy(progress = null)
+                        else -> item
+                    }
                 })))
             }
         }
