@@ -217,6 +217,12 @@ object PreferenceKeys {
     const val CARD_SWIPE_RIGHT = "card_swipe_right"
     /** Suggestion 42 action for a swipe to the left; same index. */
     const val CARD_SWIPE_LEFT = "card_swipe_left"
+    /** mod.70: Home swipe is independent of Subscriptions swipe:
+     *  its own toggle (default OFF) and its own action per direction,
+     *  same SwipeCardAction index as above. */
+    const val HOME_CARD_SWIPE_ENABLED = "home_card_swipe_enabled"
+    const val HOME_CARD_SWIPE_RIGHT = "home_card_swipe_right"
+    const val HOME_CARD_SWIPE_LEFT = "home_card_swipe_left"
     /** Suggestion 46: app lock with a PIN; boolean toggle, default OFF.
      *  Turning it on requires setting a PIN first (only a salted hash
      *  is stored, never the PIN itself). */
@@ -327,6 +333,7 @@ object PreferenceKeys {
         HOME_WIDGET_ENABLED to true,
         APP_SHORTCUTS_ENABLED to true,
         CARD_SWIPE_ENABLED to false,
+        HOME_CARD_SWIPE_ENABLED to false,
         APP_LOCK_ENABLED to false,
         APP_LOCK_BIOMETRIC to true,
         LAN_SYNC_ENABLED to false,

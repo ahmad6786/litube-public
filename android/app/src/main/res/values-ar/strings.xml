@@ -1265,10 +1265,14 @@
     <!-- mod.65 fourth (last) approved batch: swipe, lock, start screen, sync -->
     <string name="settings_group_control_extras">التحكم والخصوصية</string>
     <string name="settings_swipe_group">أفعال السحب</string>
-    <string name="settings_swipe">أفعال سحب على كروت الفيديوهات</string>
+    <string name="settings_swipe">أفعال السحب في الاشتراكات</string>
     <string name="settings_swipe_summary">اسحب الكارت في الاشتراكات يمين أو شمال لتنفيذ فعل. اسم الفعل بيبان وانت بتسحب، وشريط تراجع بيظهر بعده على طول.</string>
     <string name="settings_swipe_right">السحب لليمين يعمل</string>
     <string name="settings_swipe_left">السحب لليسار يعمل</string>
+    <string name="settings_swipe_home">أفعال السحب في الرئيسية</string>
+    <string name="settings_swipe_home_summary">اسحب الكارت في الرئيسية يمين أو شمال لتنفيذ فعل تختاره لوحده غير الاشتراكات. اسم الفعل بيبان وانت بتسحب، وشريط تراجع بيظهر بعده على طول.</string>
+    <string name="settings_swipe_home_right">الرئيسية: السحب لليمين يعمل</string>
+    <string name="settings_swipe_home_left">الرئيسية: السحب لليسار يعمل</string>
     <string name="settings_swipe_none">لا شيء</string>
     <string name="settings_swipe_hide">إخفاء الفيديو</string>
     <string name="settings_swipe_watched">تعليم كمشاهد / إلغاؤه</string>

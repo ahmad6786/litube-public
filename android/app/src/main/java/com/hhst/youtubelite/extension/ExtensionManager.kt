@@ -753,6 +753,13 @@ class ExtensionManager(private val store: PrefStore) {
     fun cardSwipeLeft(): Int = longPref(PreferenceKeys.CARD_SWIPE_LEFT, 0L, 0..4)
     fun setCardSwipeLeft(action: Int) =
         setLongPref(PreferenceKeys.CARD_SWIPE_LEFT, action, 0..4)
+    /** mod.70: Home swipe actions, independent of Subscriptions. */
+    fun homeCardSwipeRight(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, 0L, 0..4)
+    fun setHomeCardSwipeRight(action: Int) =
+        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, action, 0..4)
+    fun homeCardSwipeLeft(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT, 0L, 0..4)
+    fun setHomeCardSwipeLeft(action: Int) =
+        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT, action, 0..4)
     /** Suggestion 46 re-lock idle index: 0 fresh open only (default),
      *  1/2/3/4 = 1/5/15/30 minutes away. See AppLockLogic. */
     fun appLockIdle(): Int = longPref(PreferenceKeys.APP_LOCK_IDLE, 0L, 0..4)

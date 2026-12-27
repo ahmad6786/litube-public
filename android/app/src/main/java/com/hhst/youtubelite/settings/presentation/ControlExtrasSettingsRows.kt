@@ -102,22 +102,39 @@ internal fun Mod65ControlExtras(
         stringResource(R.string.settings_swipe_summary),
         PreferenceKeys.CARD_SWIPE_ENABLED, preferences, onToggle,
     )
+    val swipeActions = listOf(
+        R.string.settings_swipe_none,
+        R.string.settings_swipe_hide,
+        R.string.settings_swipe_watched,
+        R.string.settings_swipe_watch_later,
+        R.string.settings_swipe_download,
+    )
     if (preferences[PreferenceKeys.CARD_SWIPE_ENABLED] == true && manager != null) {
-        val actions = listOf(
-            R.string.settings_swipe_none,
-            R.string.settings_swipe_hide,
-            R.string.settings_swipe_watched,
-            R.string.settings_swipe_watch_later,
-            R.string.settings_swipe_download,
-        )
         ControlChoiceRow(
-            R.string.settings_swipe_right, null, actions,
+            R.string.settings_swipe_right, null, swipeActions,
             manager.cardSwipeRight(), "settings-row-swipe-right",
         ) { manager.setCardSwipeRight(it) }
         ControlChoiceRow(
-            R.string.settings_swipe_left, null, actions,
+            R.string.settings_swipe_left, null, swipeActions,
             manager.cardSwipeLeft(), "settings-row-swipe-left",
         ) { manager.setCardSwipeLeft(it) }
+    }
+    // mod.70: Home swipe has its own toggle and its own action per
+    // direction, independent of Subscriptions above.
+    SettingsToggle(
+        stringResource(R.string.settings_swipe_home),
+        stringResource(R.string.settings_swipe_home_summary),
+        PreferenceKeys.HOME_CARD_SWIPE_ENABLED, preferences, onToggle,
+    )
+    if (preferences[PreferenceKeys.HOME_CARD_SWIPE_ENABLED] == true && manager != null) {
+        ControlChoiceRow(
+            R.string.settings_swipe_home_right, null, swipeActions,
+            manager.homeCardSwipeRight(), "settings-row-swipe-home-right",
+        ) { manager.setHomeCardSwipeRight(it) }
+        ControlChoiceRow(
+            R.string.settings_swipe_home_left, null, swipeActions,
+            manager.homeCardSwipeLeft(), "settings-row-swipe-home-left",
+        ) { manager.setHomeCardSwipeLeft(it) }
     }
 
     // --- 47: start screen ---

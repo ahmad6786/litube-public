@@ -1270,6 +1270,10 @@
     <string name="settings_swipe_summary">Swipe a card in Subscriptions sideways to run an action. The action name shows while you drag, and an undo bar appears right after.</string>
     <string name="settings_swipe_right">Swipe right does</string>
     <string name="settings_swipe_left">Swipe left does</string>
+    <string name="settings_swipe_home">Swipe actions on Home</string>
+    <string name="settings_swipe_home_summary">Swipe a card on Home sideways to run an action, chosen separately from Subscriptions. The action name shows while you drag, and an undo bar appears right after.</string>
+    <string name="settings_swipe_home_right">Home: swipe right does</string>
+    <string name="settings_swipe_home_left">Home: swipe left does</string>
     <string name="settings_swipe_none">Nothing</string>
     <string name="settings_swipe_hide">Hide video</string>
     <string name="settings_swipe_watched">Mark watched / unwatched</string>

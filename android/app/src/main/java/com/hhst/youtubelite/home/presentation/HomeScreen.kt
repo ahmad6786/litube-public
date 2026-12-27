@@ -22,7 +22,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -49,6 +52,7 @@ import com.hhst.youtubelite.ui.design.appDescription
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -86,8 +90,72 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                 AppMotion.scrollResponse(LocalMotionScale.current), label = "header")
             val density = LocalDensity.current.density
             val feed = state.content as? HomeContent.Feed
-            val visibleItems = remember(feed?.page?.items, hideShorts) {
-                feed?.page?.items.orEmpty().filterNot { hideShorts && (it is FeedItem.Shorts || it is FeedItem.Video && it.short) }
+            // mod.70: Home swipe actions, independent of Subscriptions
+            // (own toggle, own action per direction). Hidden-by-swipe
+            // ids leave this feed at once; undo brings them back.
+            val homeContext = LocalContext.current
+            var swipeHiddenIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+            var swipeUndo by remember { mutableStateOf<Pair<FeedItem.Video, Int>?>(null) }
+            var swipeUndoStamp by remember { mutableLongStateOf(0L) }
+            val swipeScope = rememberCoroutineScope()
+            fun onHomeSwipe(video: FeedItem.Video, actionIndex: Int) {
+                when (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)) {
+                    com.hhst.youtubelite.extension.SwipeCardAction.HIDE -> {
+                        com.hhst.youtubelite.subscriptions.additions.HiddenVideosStore(homeContext)
+                            .hide(com.hhst.youtubelite.subscriptions.additions.HiddenVideo(
+                                video.id, video.title, video.author, video.artwork))
+                        swipeHiddenIds = swipeHiddenIds + video.id
+                    }
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCHED ->
+                        com.hhst.youtubelite.subscriptions.additions.WatchedStore(homeContext)
+                            .toggle(video.id)
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCH_LATER ->
+                        onAction(HomeAction.Navigate(
+                            HomeNavigationRequest.SaveToWatchLater(video.id)))
+                    com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD ->
+                        onAction(HomeAction.Navigate(HomeNavigationRequest.MenuAction(
+                            video.id, FeedMenuAction.Download)))
+                    com.hhst.youtubelite.extension.SwipeCardAction.NONE -> Unit
+                }
+                if (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex) !=
+                    com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD) {
+                    swipeUndo = video to actionIndex
+                    swipeUndoStamp = System.currentTimeMillis()
+                }
+            }
+            fun onHomeSwipeUndo() {
+                val (video, actionIndex) = swipeUndo ?: return
+                swipeUndo = null
+                when (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)) {
+                    com.hhst.youtubelite.extension.SwipeCardAction.HIDE -> {
+                        com.hhst.youtubelite.subscriptions.additions.HiddenVideosStore(homeContext)
+                            .restore(video.id)
+                        swipeHiddenIds = swipeHiddenIds - video.id
+                    }
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCHED ->
+                        com.hhst.youtubelite.subscriptions.additions.WatchedStore(homeContext)
+                            .toggle(video.id)
+                    com.hhst.youtubelite.extension.SwipeCardAction.WATCH_LATER -> {
+                        val saves = org.koin.core.context.GlobalContext.getOrNull()
+                            ?.getOrNull<com.hhst.youtubelite.data.media.ContentRepositories>()
+                            ?.saves
+                        if (saves != null) swipeScope.launch {
+                            runCatching {
+                                val playlistId = if (
+                                    com.hhst.youtubelite.data.media.MediaSession.signedIn()
+                                ) "WL" else "local:watch-later"
+                                saves.setContaining(playlistId, video.id, contains = false)
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            val visibleItems = remember(feed?.page?.items, hideShorts, swipeHiddenIds) {
+                feed?.page?.items.orEmpty().filterNot {
+                    it.id in swipeHiddenIds ||
+                        hideShorts && (it is FeedItem.Shorts || it is FeedItem.Video && it.short)
+                }
             }
             val warmCandidate by rememberUpdatedState(onWarmCandidate)
             val homeLifecycle = LocalLifecycleOwner.current.lifecycle
@@ -189,7 +257,7 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                                 contentPadding = PaddingValues(start = HomeLayout.outerPadding(width).dp, end = HomeLayout.outerPadding(width).dp, top = feedTopInset, bottom = 24.dp),
                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.GridGap),
                             ) {
-                                homeCards(visibleItems, currentWidth, state.live, onAction, postInteractions)
+                                homeCards(visibleItems, currentWidth, state.live, onAction, postInteractions, ::onHomeSwipe)
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     when (content.append) {
                                         AppendState.Loading -> Box(Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 12.dp), contentAlignment = Alignment.Center) { LoadingSpinner() }
@@ -255,6 +323,38 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                     onSelect = { onAction(HomeAction.FeedbackReason(it.label)) },
                 )
             }
+            // mod.70: immediate undo bar after a Home card swipe.
+            swipeUndo?.let { (_, actionIndex) ->
+                val stamp = swipeUndoStamp
+                LaunchedEffect(stamp) {
+                    delay(6_000)
+                    if (swipeUndoStamp == stamp) swipeUndo = null
+                }
+                val actionLabel = stringResource(
+                    com.hhst.youtubelite.subscriptions.presentation.swipeActionLabelRes(
+                        com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)))
+                Row(
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = DesignTokens.BottomBarHeight + 16.dp,
+                            start = 16.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DesignTokens.Surface)
+                        .border(1.dp, DesignTokens.Link, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("home-swipe-undo-bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppText(stringResource(R.string.swipe_done, actionLabel),
+                        size = 14, line = 20)
+                    Spacer(Modifier.width(16.dp))
+                    AppText(
+                        stringResource(R.string.swipe_undo),
+                        Modifier.clickable { onHomeSwipeUndo() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        size = 14, line = 20, weight = FontWeight.Bold,
+                        color = DesignTokens.Link)
+                }
+            }
             if (feed != null) state.verification?.let { verification ->
                 VerificationBanner(
                     verification,
@@ -275,13 +375,92 @@ private val homeSavePlaylists: List<SavePlaylist> =
         .map { SavePlaylist(it.id, it.title) }
 
 private fun LazyGridScope.homeCards(items: List<FeedItem>, width: Float, live: Boolean, onAction: (HomeAction) -> Unit,
-    postInteractions: com.hhst.youtubelite.post.presentation.PostCardInteractions?) {
+    postInteractions: com.hhst.youtubelite.post.presentation.PostCardInteractions?,
+    onSwipe: (FeedItem.Video, Int) -> Unit = { _, _ -> }) {
     items(items, key = { it.id }, span = {
         if (it is FeedItem.Shorts || it is FeedItem.Post) GridItemSpan(maxLineSpan) else GridItemSpan(1)
     }, contentType = { it.javaClass.simpleName }) { item ->
         Box((if (LocalMotionScale.current > 0f) Modifier.animateItem() else Modifier).padding(bottom = if (item is FeedItem.Post) 16.dp else 24.dp)) {
-            FeedCard(item, compact = width < 528f, windowWidth = width, live, onAction, postInteractions)
+            if (item is FeedItem.Video) HomeSwipeCardBox(item, onSwipe) {
+                FeedCard(item, compact = width < 528f, windowWidth = width, live, onAction, postInteractions)
+            } else {
+                FeedCard(item, compact = width < 528f, windowWidth = width, live, onAction, postInteractions)
+            }
         }
+    }
+}
+
+/**
+ * mod.70: Home swipe wrapper. Off by default with its own toggle and
+ * its own action per direction, independent of Subscriptions; while
+ * off (or both directions are "nothing") the card is exactly as
+ * before. Same drag distance and preview label as Subscriptions.
+ */
+@Composable
+private fun HomeSwipeCardBox(
+    video: FeedItem.Video,
+    onSwipe: (FeedItem.Video, Int) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val manager = remember {
+        org.koin.core.context.GlobalContext.getOrNull()
+            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+    }
+    val enabled = manager != null && manager.isEnabled(
+        com.hhst.youtubelite.extension.PreferenceKeys.HOME_CARD_SWIPE_ENABLED)
+    if (!enabled) { content(); return }
+    val rightAction = com.hhst.youtubelite.extension.SwipeCardAction.of(
+        manager.homeCardSwipeRight())
+    val leftAction = com.hhst.youtubelite.extension.SwipeCardAction.of(
+        manager.homeCardSwipeLeft())
+    if (rightAction == com.hhst.youtubelite.extension.SwipeCardAction.NONE &&
+        leftAction == com.hhst.youtubelite.extension.SwipeCardAction.NONE) {
+        content(); return
+    }
+    val density = LocalDensity.current
+    var offsetPx by remember(video.id) { mutableFloatStateOf(0f) }
+    val dragDp = with(density) { offsetPx.toDp().value }
+    val preview = com.hhst.youtubelite.extension.SwipeCardLogic
+        .previewAction(dragDp, rightAction, leftAction)
+    val previewLabel = preview?.let {
+        stringResource(com.hhst.youtubelite.subscriptions.presentation
+            .swipeActionLabelRes(it))
+    }
+    Box(Modifier.fillMaxWidth().clipToBounds()) {
+        if (preview != null && previewLabel != null) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(DesignTokens.Link.copy(alpha = 0.16f))
+                    .padding(horizontal = 16.dp),
+                contentAlignment = if (dragDp > 0) Alignment.CenterStart
+                    else Alignment.CenterEnd,
+            ) {
+                AppText(previewLabel, size = 15, line = 20,
+                    weight = FontWeight.Bold, color = DesignTokens.Link)
+            }
+        }
+        Box(
+            Modifier.offset {
+                androidx.compose.ui.unit.IntOffset(
+                    offsetPx.toInt().coerceIn(-600, 600), 0)
+            }
+                .pointerInput(video.id, rightAction, leftAction) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val fired = com.hhst.youtubelite.extension
+                                .SwipeCardLogic.actionForDrag(
+                                    with(density) { offsetPx.toDp().value },
+                                    rightAction, leftAction)
+                            offsetPx = 0f
+                            if (fired != null) onSwipe(video, fired.ordinal)
+                        },
+                        onDragCancel = { offsetPx = 0f },
+                    ) { change, dragAmount ->
+                        offsetPx += dragAmount
+                        change.consume()
+                    }
+                },
+        ) { content() }
     }
 }
 
