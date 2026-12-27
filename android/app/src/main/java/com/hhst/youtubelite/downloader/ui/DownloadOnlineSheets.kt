@@ -53,6 +53,7 @@ import com.hhst.youtubelite.player.additions.DownloadedVideoOpener
 import com.hhst.youtubelite.player.surface.PlayerModalSheet
 import com.hhst.youtubelite.ui.components.AppTextButton
 import com.hhst.youtubelite.watch.presentation.WatchDescription
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 /**
@@ -200,7 +201,7 @@ fun DownloadCommentsHost(item: DownloadItemUiState, onClose: () -> Unit) {
         onDispose {
             job?.cancel()
             navJob?.cancel()
-            model.onCleared()
+            model.dispose()
         }
     }
     val state by model.uiState.collectAsStateWithLifecycle()
