@@ -153,6 +153,9 @@ fun DownloadManagerScreen(
     var renameTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
     var scheduleTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
     var playlistTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    // mod.69: online description/comments for a downloaded video.
+    var descriptionTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
+    var commentsTarget by remember { mutableStateOf<DownloadItemUiState?>(null) }
     var sortDialog by remember { mutableStateOf(false) }
     // Hoisted so returning from a batch detail restores the list scroll position.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -460,7 +463,8 @@ fun DownloadManagerScreen(
         }
         if (item.skipped && action != DownloadRowAction.DELETE &&
             action != DownloadRowAction.COPY_ID && action != DownloadRowAction.RENAME &&
-            action != DownloadRowAction.ADD_TO_PLAYLIST && action != DownloadRowAction.SHARE) {
+            action != DownloadRowAction.ADD_TO_PLAYLIST && action != DownloadRowAction.SHARE &&
+            action != DownloadRowAction.DESCRIPTION && action != DownloadRowAction.COMMENTS) {
             return
         }
         if (action in listOf(DownloadRowAction.PAUSE, DownloadRowAction.RESUME, DownloadRowAction.CANCEL, DownloadRowAction.RETRY, DownloadRowAction.REDOWNLOAD))
@@ -485,6 +489,8 @@ fun DownloadManagerScreen(
             DownloadRowAction.RENAME -> renameTarget = item
             DownloadRowAction.ADD_TO_PLAYLIST -> playlistTarget = item
             DownloadRowAction.SCHEDULE -> scheduleTarget = item
+            DownloadRowAction.DESCRIPTION -> descriptionTarget = item
+            DownloadRowAction.COMMENTS -> commentsTarget = item
             DownloadRowAction.COPY_ID -> copyId(context, item.videoId)
             DownloadRowAction.DELETE -> pendingDelete = item
         }
@@ -923,6 +929,12 @@ fun DownloadManagerScreen(
                 warmupScope.launch { snackbar.showSnackbar(addedText) }
             },
         )
+    }
+    descriptionTarget?.let { item ->
+        DownloadDescriptionSheet(item, onDismiss = { descriptionTarget = null })
+    }
+    commentsTarget?.let { item ->
+        DownloadCommentsHost(item, onClose = { commentsTarget = null })
     }
 }
 

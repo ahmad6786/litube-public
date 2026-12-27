@@ -485,6 +485,8 @@ internal fun actionLabel(action: DownloadRowAction): String = stringResource(
         DownloadRowAction.RENAME -> R.string.download_rename_note
         DownloadRowAction.ADD_TO_PLAYLIST -> R.string.download_add_to_playlist
         DownloadRowAction.SCHEDULE -> R.string.download_schedule
+        DownloadRowAction.DESCRIPTION -> R.string.video_description
+        DownloadRowAction.COMMENTS -> R.string.comments_title
         DownloadRowAction.COPY_ID -> R.string.download_copy_id
         DownloadRowAction.DELETE -> R.string.download_delete
     },
@@ -539,6 +541,8 @@ internal fun actionIcon(action: DownloadRowAction): Int = when (action) {
     DownloadRowAction.RENAME -> R.drawable.ic_edit
     DownloadRowAction.ADD_TO_PLAYLIST -> R.drawable.ic_queue_add
     DownloadRowAction.SCHEDULE -> R.drawable.ic_schedule
+    DownloadRowAction.DESCRIPTION -> R.drawable.ic_info
+    DownloadRowAction.COMMENTS -> R.drawable.ic_comment
     DownloadRowAction.COPY_ID -> R.drawable.ic_copy
     DownloadRowAction.CANCEL -> R.drawable.ic_close
     DownloadRowAction.DELETE -> R.drawable.ic_delete

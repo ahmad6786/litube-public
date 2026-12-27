@@ -56,7 +56,7 @@ object DownloadedVideoOpener {
         return true
     }
 
-    fun open(context: Context, videoId: String, title: String, author: String?, uris: List<String>): Boolean {
+    fun open(context: Context, videoId: String, title: String, author: String?, uris: List<String>, startMs: Long? = null): Boolean {
         val uri = videoUri(uris) ?: return false
         val file = resolveFile(context, uri)
         val request = LocalSubtitles.request(
@@ -65,7 +65,7 @@ object DownloadedVideoOpener {
             videoId = videoId,
             title = title,
             author = author,
-        )
+        ).let { if (startMs != null) it.copy(startPositionMs = startMs) else it }
         LocalPlayerActivity.launch(context, request)
         return true
     }

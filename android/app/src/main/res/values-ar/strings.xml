@@ -1354,4 +1354,8 @@
     <string name="settings_sync_backup_failed">النسخة الاحتياطية للأمان ما اتحفظتش، فمفيش حاجة اتغيرت.</string>
     <string name="settings_sync_subscribing">بيشترك في القنوات الجديدة… %1$d من %2$d</string>
     <string name="settings_sync_done">المزامنة اتطبقت. اشترك في %1$d قناة جديدة، و%2$d فشلوا.</string>
+    <string name="download_description_failed">ما قدرتش أجيب الوصف. اتأكد إن النت شغال وجرّب تاني.</string>
+    <string name="download_description_empty">الفيديو ده مالوش وصف.</string>
+    <string name="download_description_copy">نسخ الوصف</string>
+    <string name="download_description_copied">اتنسخ الوصف</string>
 </resources>

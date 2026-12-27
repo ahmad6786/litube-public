@@ -57,6 +57,10 @@ enum class DownloadRowAction {
     /** mod.62 suggestion 10: start at a chosen time. */
     SCHEDULE,
     COPY_ID,
+    /** mod.69: fetch the description online on the tap, never saved. */
+    DESCRIPTION,
+    /** mod.69: the watch page comments panel, loaded on the tap. */
+    COMMENTS,
     /** Mod.32: save this download's thumbnail into the app's own pinned
      *  store, for a video downloaded before thumbnails lived there. */
     DELETE,
@@ -295,6 +299,12 @@ object DownloadPresentation {
             if (item.phase == DownloadPhase.COMPLETE) {
                 if (extras.rename) add(DownloadRowAction.RENAME)
                 if (extras.playlists) add(DownloadRowAction.ADD_TO_PLAYLIST)
+            }
+            // mod.69: description/comments only make sense for a
+            // finished download with a real video id to read online.
+            if (item.phase == DownloadPhase.COMPLETE && item.videoId.isNotBlank()) {
+                add(DownloadRowAction.DESCRIPTION)
+                add(DownloadRowAction.COMMENTS)
             }
             add(DownloadRowAction.COPY_ID)
             add(DownloadRowAction.DELETE)

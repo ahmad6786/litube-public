@@ -1353,4 +1353,8 @@
     <string name="settings_sync_backup_failed">The safety backup could not be saved, so nothing was changed.</string>
     <string name="settings_sync_subscribing">Subscribing to new channels… %1$d of %2$d</string>
     <string name="settings_sync_done">Sync applied. Subscribed to %1$d new channels, %2$d failed.</string>
+    <string name="download_description_failed">Could not load the description. Check your connection and try again.</string>
+    <string name="download_description_empty">This video has no description.</string>
+    <string name="download_description_copy">Copy description</string>
+    <string name="download_description_copied">Description copied</string>
 </resources>
