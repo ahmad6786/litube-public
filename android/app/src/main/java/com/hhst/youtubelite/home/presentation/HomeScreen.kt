@@ -95,10 +95,10 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
             // ids leave this feed at once; undo brings them back.
             val homeContext = LocalContext.current
             var swipeHiddenIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
-            var swipeUndo by remember { mutableStateOf<Pair<FeedItem.Video, Int>?>(null) }
+            var swipeUndo by remember { mutableStateOf<Triple<FeedItem.Video, Int, Int>?>(null) }
             var swipeUndoStamp by remember { mutableLongStateOf(0L) }
             val swipeScope = rememberCoroutineScope()
-            fun onHomeSwipe(video: FeedItem.Video, actionIndex: Int) {
+            fun onHomeSwipe(video: FeedItem.Video, actionIndex: Int, slotIndex: Int) {
                 when (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)) {
                     com.hhst.youtubelite.extension.SwipeCardAction.HIDE -> {
                         com.hhst.youtubelite.subscriptions.additions.HiddenVideosStore(homeContext)
@@ -115,16 +115,43 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                     com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD ->
                         onAction(HomeAction.Navigate(HomeNavigationRequest.MenuAction(
                             video.id, FeedMenuAction.Download)))
+                    com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST -> {
+                        // mod.71: save into this direction's playlist
+                        // («التحميل لاحقًا» by default on the left),
+                        // creating it fresh and empty on first need.
+                        val manager = org.koin.core.context.GlobalContext.getOrNull()
+                            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+                        val saves = org.koin.core.context.GlobalContext.getOrNull()
+                            ?.getOrNull<com.hhst.youtubelite.data.media.ContentRepositories>()
+                            ?.saves
+                        if (manager != null && saves != null) {
+                            swipeScope.launch {
+                                try {
+                                    com.hhst.youtubelite.extension.SwipePlaylistRunner
+                                        .save(manager, saves,
+                                            com.hhst.youtubelite.extension
+                                                .SwipePlaylistSlot.of(slotIndex),
+                                            video.id)
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    android.widget.Toast.makeText(homeContext,
+                                        R.string.swipe_playlist_failed,
+                                        android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
                     com.hhst.youtubelite.extension.SwipeCardAction.NONE -> Unit
                 }
                 if (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex) !=
                     com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD) {
-                    swipeUndo = video to actionIndex
+                    swipeUndo = Triple(video, actionIndex, slotIndex)
                     swipeUndoStamp = System.currentTimeMillis()
                 }
             }
             fun onHomeSwipeUndo() {
-                val (video, actionIndex) = swipeUndo ?: return
+                val (video, actionIndex, slotIndex) = swipeUndo ?: return
                 swipeUndo = null
                 when (com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)) {
                     com.hhst.youtubelite.extension.SwipeCardAction.HIDE -> {
@@ -145,6 +172,22 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                                     com.hhst.youtubelite.data.media.MediaSession.signedIn()
                                 ) "WL" else "local:watch-later"
                                 saves.setContaining(playlistId, video.id, contains = false)
+                            }
+                        }
+                    }
+                    com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST -> {
+                        val manager = org.koin.core.context.GlobalContext.getOrNull()
+                            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+                        val saves = org.koin.core.context.GlobalContext.getOrNull()
+                            ?.getOrNull<com.hhst.youtubelite.data.media.ContentRepositories>()
+                            ?.saves
+                        if (manager != null && saves != null) swipeScope.launch {
+                            runCatching {
+                                com.hhst.youtubelite.extension.SwipePlaylistRunner
+                                    .undo(manager, saves,
+                                        com.hhst.youtubelite.extension
+                                            .SwipePlaylistSlot.of(slotIndex),
+                                        video.id)
                             }
                         }
                     }
@@ -324,15 +367,28 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                 )
             }
             // mod.70: immediate undo bar after a Home card swipe.
-            swipeUndo?.let { (_, actionIndex) ->
+            swipeUndo?.let { (_, actionIndex, slotIndex) ->
                 val stamp = swipeUndoStamp
                 LaunchedEffect(stamp) {
                     delay(6_000)
                     if (swipeUndoStamp == stamp) swipeUndo = null
                 }
-                val actionLabel = stringResource(
-                    com.hhst.youtubelite.subscriptions.presentation.swipeActionLabelRes(
-                        com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)))
+                val undoManager = remember {
+                    org.koin.core.context.GlobalContext.getOrNull()
+                        ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+                }
+                val actionLabel = if (
+                    com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex) ==
+                        com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST &&
+                    undoManager != null) {
+                    undoManager.swipePlaylistTarget(
+                        com.hhst.youtubelite.extension.SwipePlaylistSlot.of(slotIndex))
+                        .displayTitle(undoManager.downloadLaterTitle())
+                } else {
+                    stringResource(
+                        com.hhst.youtubelite.subscriptions.presentation.swipeActionLabelRes(
+                            com.hhst.youtubelite.extension.SwipeCardAction.of(actionIndex)))
+                }
                 Row(
                     Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = DesignTokens.BottomBarHeight + 16.dp,
@@ -376,7 +432,7 @@ private val homeSavePlaylists: List<SavePlaylist> =
 
 private fun LazyGridScope.homeCards(items: List<FeedItem>, width: Float, live: Boolean, onAction: (HomeAction) -> Unit,
     postInteractions: com.hhst.youtubelite.post.presentation.PostCardInteractions?,
-    onSwipe: (FeedItem.Video, Int) -> Unit = { _, _ -> }) {
+    onSwipe: (FeedItem.Video, Int, Int) -> Unit = { _, _, _ -> }) {
     items(items, key = { it.id }, span = {
         if (it is FeedItem.Shorts || it is FeedItem.Post) GridItemSpan(maxLineSpan) else GridItemSpan(1)
     }, contentType = { it.javaClass.simpleName }) { item ->
@@ -399,7 +455,7 @@ private fun LazyGridScope.homeCards(items: List<FeedItem>, width: Float, live: B
 @Composable
 private fun HomeSwipeCardBox(
     video: FeedItem.Video,
-    onSwipe: (FeedItem.Video, Int) -> Unit,
+    onSwipe: (FeedItem.Video, Int, Int) -> Unit,
     content: @Composable () -> Unit,
 ) {
     val manager = remember {
@@ -422,9 +478,19 @@ private fun HomeSwipeCardBox(
     val dragDp = with(density) { offsetPx.toDp().value }
     val preview = com.hhst.youtubelite.extension.SwipeCardLogic
         .previewAction(dragDp, rightAction, leftAction)
-    val previewLabel = preview?.let {
-        stringResource(com.hhst.youtubelite.subscriptions.presentation
-            .swipeActionLabelRes(it))
+    val previewLabel = preview?.let { action ->
+        if (action == com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST) {
+            val slot = if (dragDp > 0) {
+                com.hhst.youtubelite.extension.SwipePlaylistSlot.HOME_RIGHT
+            } else {
+                com.hhst.youtubelite.extension.SwipePlaylistSlot.HOME_LEFT
+            }
+            manager.swipePlaylistTarget(slot)
+                .displayTitle(manager.downloadLaterTitle())
+        } else {
+            stringResource(com.hhst.youtubelite.subscriptions.presentation
+                .swipeActionLabelRes(action))
+        }
     }
     Box(Modifier.fillMaxWidth().clipToBounds()) {
         if (preview != null && previewLabel != null) {
@@ -451,8 +517,15 @@ private fun HomeSwipeCardBox(
                                 .SwipeCardLogic.actionForDrag(
                                     with(density) { offsetPx.toDp().value },
                                     rightAction, leftAction)
+                            val slot = if (offsetPx > 0) {
+                                com.hhst.youtubelite.extension
+                                    .SwipePlaylistSlot.HOME_RIGHT
+                            } else {
+                                com.hhst.youtubelite.extension
+                                    .SwipePlaylistSlot.HOME_LEFT
+                            }
                             offsetPx = 0f
-                            if (fired != null) onSwipe(video, fired.ordinal)
+                            if (fired != null) onSwipe(video, fired.ordinal, slot.ordinal)
                         },
                         onDragCancel = { offsetPx = 0f },
                     ) { change, dragAmount ->

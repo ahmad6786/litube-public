@@ -315,10 +315,15 @@ sealed interface SubscriptionsAction {
     /** Unblock a channel. */
     data class UnblockChannel(val channelId: String) : SubscriptionsAction
     // --- mod.65 suggestion 42: swipe actions on video cards ---
-    /** A card swipe fired [actionIndex] (SwipeCardAction ordinal). */
-    data class SwipeCard(val videoId: String, val actionIndex: Int) : SubscriptionsAction
+    /** A card swipe fired [actionIndex] (SwipeCardAction ordinal).
+     *  [slotIndex] is the SwipePlaylistSlot ordinal (mod.71), so a
+     *  playlist swipe knows which direction's playlist to save into
+     *  even when both directions save to playlists. */
+    data class SwipeCard(val videoId: String, val actionIndex: Int,
+        val slotIndex: Int = 1) : SubscriptionsAction
     /** Undo the swipe action that just fired (immediate undo bar). */
-    data class UndoSwipe(val videoId: String, val actionIndex: Int) : SubscriptionsAction
+    data class UndoSwipe(val videoId: String, val actionIndex: Int,
+        val slotIndex: Int = 1) : SubscriptionsAction
 }
 
 object SubscriptionsLayout {

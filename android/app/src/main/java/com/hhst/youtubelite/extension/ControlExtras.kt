@@ -27,14 +27,102 @@ import kotlinx.serialization.json.putJsonObject
 
 // --- 42: swipe actions on video cards ---
 
-/** What a card swipe does. The ordinal is the stored setting value. */
+/** What a card swipe does. The ordinal is the stored setting value.
+ *  PLAYLIST (mod.71) is appended last so every stored value from
+ *  earlier versions keeps its meaning. */
 enum class SwipeCardAction {
-    NONE, HIDE, WATCHED, WATCH_LATER, DOWNLOAD;
+    NONE, HIDE, WATCHED, WATCH_LATER, DOWNLOAD, PLAYLIST;
 
     companion object {
         fun of(index: Int): SwipeCardAction =
             entries.getOrElse(index) { NONE }
     }
+}
+
+/**
+ * mod.71: which swipe direction a playlist target belongs to. There
+ * are four independent slots — Subscriptions right/left and Home
+ * right/left — and each can save into its own playlist.
+ */
+enum class SwipePlaylistSlot(val key: String) {
+    SUBS_RIGHT("subs_right"),
+    SUBS_LEFT("subs_left"),
+    HOME_RIGHT("home_right"),
+    HOME_LEFT("home_left");
+
+    val isLeft: Boolean get() = this == SUBS_LEFT || this == HOME_LEFT
+
+    companion object {
+        fun of(index: Int): SwipePlaylistSlot =
+            entries.getOrElse(index) { SUBS_LEFT }
+    }
+}
+
+/**
+ * mod.71: where a PLAYLIST swipe saves. [DownloadLater] is the shared
+ * «التحميل لاحقًا» playlist (the left-swipe default, renameable, made
+ * fresh and empty the first time it is needed or from Settings).
+ * [Existing] is a playlist that already exists (picked, or a new one
+ * already created from Settings). [PendingNew] is a new playlist
+ * named in Settings whose creation has not happened yet; the first
+ * swipe creates it. The stored form is one string per slot.
+ */
+sealed interface SwipePlaylistTarget {
+    data object DownloadLater : SwipePlaylistTarget
+    data class Existing(val id: String, val title: String) : SwipePlaylistTarget
+    data class PendingNew(val title: String) : SwipePlaylistTarget
+
+    fun encode(): String = when (this) {
+        DownloadLater -> ""
+        is Existing -> "id:$id\t$title"
+        is PendingNew -> "new:$title"
+    }
+
+    /** The name shown while dragging and in Settings. */
+    fun displayTitle(downloadLaterTitle: String): String = when (this) {
+        DownloadLater -> downloadLaterTitle
+        is Existing -> title.ifBlank { downloadLaterTitle }
+        is PendingNew -> title.ifBlank { downloadLaterTitle }
+    }
+
+    companion object {
+        fun decode(stored: String): SwipePlaylistTarget = when {
+            stored.startsWith("id:") -> {
+                val rest = stored.removePrefix("id:")
+                val id = rest.substringBefore('\t').trim()
+                val title = rest.substringAfter('\t', "").trim()
+                if (id.isEmpty()) DownloadLater else Existing(id, title)
+            }
+            stored.startsWith("new:") -> {
+                val title = stored.removePrefix("new:").trim()
+                if (title.isEmpty()) DownloadLater else PendingNew(title)
+            }
+            else -> DownloadLater
+        }
+    }
+}
+
+object SwipePlaylistLogic {
+    /** The fresh playlist's name until Ahmad renames it. */
+    const val DOWNLOAD_LATER_DEFAULT_TITLE = "التحميل لاحقًا"
+
+    /**
+     * The one-time mod.71 move: a left swipe that was set to Watch
+     * Later becomes Save-to-playlist (into «التحميل لاحقًا»). Any
+     * other stored choice — including an explicit Nothing — is the
+     * user's and stays exactly as it was. A left swipe with nothing
+     * stored at all takes the new default in ExtensionManager.
+     */
+    fun migratedLeftAction(stored: Int?): Int? =
+        if (stored == SwipeCardAction.WATCH_LATER.ordinal) {
+            SwipeCardAction.PLAYLIST.ordinal
+        } else {
+            stored
+        }
+
+    /** A playlist name is usable when it has visible text; capped so
+     *  a pasted essay never becomes a playlist title. */
+    fun cleanTitle(raw: String): String = raw.trim().take(100)
 }
 
 object SwipeCardLogic {

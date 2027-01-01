@@ -994,6 +994,31 @@ class SubscriptionsViewModel(
                         navigation.trySend(SubscriptionsNavigationRequest.MenuAction(
                             action.videoId,
                             com.hhst.youtubelite.home.domain.FeedMenuAction.Download))
+                    com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST -> {
+                        // mod.71: save into this direction's playlist
+                        // («التحميل لاحقًا» by default on the left),
+                        // creating it fresh and empty on first need.
+                        val manager = extensionManager
+                        val repository = saveRepository
+                        if (manager != null && repository != null) {
+                            viewModelScope.launch {
+                                try {
+                                    val title = com.hhst.youtubelite.extension
+                                        .SwipePlaylistRunner.save(manager, repository,
+                                            com.hhst.youtubelite.extension
+                                                .SwipePlaylistSlot.of(action.slotIndex),
+                                            action.videoId)
+                                    notices.trySend(AppNotice.LocalizedMessage(
+                                        R.string.swipe_playlist_saved, listOf(title)))
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    notices.trySend(AppNotice.LocalizedMessage(
+                                        R.string.swipe_playlist_failed))
+                                }
+                            }
+                        }
+                    }
                     com.hhst.youtubelite.extension.SwipeCardAction.NONE -> Unit
                 }
             }
@@ -1014,6 +1039,21 @@ class SubscriptionsViewModel(
                                 ) "WL" else "local:watch-later"
                                 repository.setContaining(
                                     playlistId, action.videoId, contains = false)
+                            }
+                        }
+                    }
+                    com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST -> {
+                        val manager = extensionManager
+                        val repository = saveRepository
+                        if (manager != null && repository != null) {
+                            viewModelScope.launch {
+                                runCatching {
+                                    com.hhst.youtubelite.extension
+                                        .SwipePlaylistRunner.undo(manager, repository,
+                                            com.hhst.youtubelite.extension
+                                                .SwipePlaylistSlot.of(action.slotIndex),
+                                            action.videoId)
+                                }
                             }
                         }
                     }

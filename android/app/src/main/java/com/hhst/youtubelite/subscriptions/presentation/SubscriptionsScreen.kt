@@ -287,7 +287,7 @@ fun SubscriptionsScreen(state: SubscriptionsUiState, onAction: (SubscriptionsAct
             MainNavigationBar("main", state.signedIn, null, selected = MainTab.Subscriptions) { tab -> onAction(SubscriptionsAction.Destination(tab)) }
         }
         // mod.65 suggestion 42: immediate undo bar after a card swipe.
-        SwipeUndoState.pending?.let { (videoId, actionIndex) ->
+        SwipeUndoState.pending?.let { (videoId, actionIndex, slotIndex) ->
             val stamp = SwipeUndoState.stamp
             LaunchedEffect(stamp) {
                 kotlinx.coroutines.delay(6_000)
@@ -312,7 +312,7 @@ fun SubscriptionsScreen(state: SubscriptionsUiState, onAction: (SubscriptionsAct
                 AppText(
                     stringResource(R.string.swipe_undo),
                     Modifier.clickable {
-                        onAction(SubscriptionsAction.UndoSwipe(videoId, actionIndex))
+                        onAction(SubscriptionsAction.UndoSwipe(videoId, actionIndex, slotIndex))
                         SwipeUndoState.pending = null
                     }.padding(horizontal = 8.dp, vertical = 4.dp),
                     size = 14, line = 20, weight = FontWeight.Bold,
@@ -1524,7 +1524,8 @@ internal fun SubscriptionsArtwork(asset: String, modifier: Modifier = Modifier) 
  * (not per-card) because Hide removes the card itself at once.
  */
 internal object SwipeUndoState {
-    var pending by mutableStateOf<Pair<String, Int>?>(null)
+    // videoId, action ordinal, playlist slot ordinal (mod.71)
+    var pending by mutableStateOf<Triple<String, Int, Int>?>(null)
     var stamp by mutableStateOf(0L)
 }
 
@@ -1579,7 +1580,26 @@ private fun SwipeCardBox(
     val dragDp = with(density) { offsetPx.toDp().value }
     val preview = com.hhst.youtubelite.extension.SwipeCardLogic
         .previewAction(dragDp, rightAction, leftAction)
-    val previewLabel = preview?.let { stringResource(swipeActionLabelRes(it)) }
+    // mod.71: a playlist swipe names its playlist while dragging
+    // («التحميل لاحقًا» by default on the left).
+    val swipeManager = remember {
+        org.koin.core.context.GlobalContext.getOrNull()
+            ?.getOrNull<com.hhst.youtubelite.extension.ExtensionManager>()
+    }
+    val previewLabel = preview?.let { action ->
+        if (action == com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST &&
+            swipeManager != null) {
+            val slot = if (dragDp > 0) {
+                com.hhst.youtubelite.extension.SwipePlaylistSlot.SUBS_RIGHT
+            } else {
+                com.hhst.youtubelite.extension.SwipePlaylistSlot.SUBS_LEFT
+            }
+            swipeManager.swipePlaylistTarget(slot)
+                .displayTitle(swipeManager.downloadLaterTitle())
+        } else {
+            stringResource(swipeActionLabelRes(action))
+        }
+    }
     Box(Modifier.fillMaxWidth().clipToBounds()) {
         if (preview != null && previewLabel != null) {
             Box(
@@ -1605,14 +1625,21 @@ private fun SwipeCardBox(
                                     .SwipeCardLogic.actionForDrag(
                                         with(density) { offsetPx.toDp().value },
                                         rightAction, leftAction)
+                                val slot = if (offsetPx > 0) {
+                                    com.hhst.youtubelite.extension
+                                        .SwipePlaylistSlot.SUBS_RIGHT
+                                } else {
+                                    com.hhst.youtubelite.extension
+                                        .SwipePlaylistSlot.SUBS_LEFT
+                                }
                                 offsetPx = 0f
                                 if (fired != null) {
                                     onAction(SubscriptionsAction.SwipeCard(
-                                        videoId, fired.ordinal))
+                                        videoId, fired.ordinal, slot.ordinal))
                                     if (fired != com.hhst.youtubelite.extension
                                             .SwipeCardAction.DOWNLOAD) {
                                         SwipeUndoState.pending =
-                                            videoId to fired.ordinal
+                                            Triple(videoId, fired.ordinal, slot.ordinal)
                                         SwipeUndoState.stamp =
                                             System.currentTimeMillis()
                                     }
@@ -1641,6 +1668,8 @@ internal fun swipeActionLabelRes(
         R.string.settings_swipe_watch_later
     com.hhst.youtubelite.extension.SwipeCardAction.DOWNLOAD ->
         R.string.settings_swipe_download
+    com.hhst.youtubelite.extension.SwipeCardAction.PLAYLIST ->
+        R.string.settings_swipe_playlist
 }
 
 @Composable

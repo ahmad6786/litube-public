@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,10 +45,15 @@ import com.hhst.youtubelite.extension.LanSyncAndroid
 import com.hhst.youtubelite.extension.LanSyncServer
 import com.hhst.youtubelite.extension.PreferenceKeys
 import com.hhst.youtubelite.extension.SyncConflict
+import com.hhst.youtubelite.extension.SwipeCardAction
+import com.hhst.youtubelite.extension.SwipePlaylistRunner
+import com.hhst.youtubelite.extension.SwipePlaylistSlot
+import com.hhst.youtubelite.extension.SwipePlaylistTarget
 import com.hhst.youtubelite.extension.SyncPayload
 import com.hhst.youtubelite.ui.components.AppAlertDialog
 import com.hhst.youtubelite.ui.components.AppTextButton
 import com.hhst.youtubelite.ui.design.AppText
+import com.hhst.youtubelite.ui.design.AppIcon
 import com.hhst.youtubelite.ui.design.DesignTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -108,19 +115,41 @@ internal fun Mod65ControlExtras(
         R.string.settings_swipe_watched,
         R.string.settings_swipe_watch_later,
         R.string.settings_swipe_download,
+        R.string.settings_swipe_playlist,
     )
+    // mod.71: the chosen action per direction is tracked here too, so
+    // a direction set to "save to playlist" shows its playlist row
+    // right under it. Left defaults to the playlist action.
+    var swipeRefresh by remember { mutableIntStateOf(0) }
+    var subsRight by remember { mutableIntStateOf(manager?.cardSwipeRight() ?: 0) }
+    var subsLeft by remember {
+        mutableIntStateOf(manager?.cardSwipeLeft() ?: SwipeCardAction.PLAYLIST.ordinal)
+    }
+    var homeRight by remember { mutableIntStateOf(manager?.homeCardSwipeRight() ?: 0) }
+    var homeLeft by remember {
+        mutableIntStateOf(manager?.homeCardSwipeLeft() ?: SwipeCardAction.PLAYLIST.ordinal)
+    }
     if (preferences[PreferenceKeys.CARD_SWIPE_ENABLED] == true && manager != null) {
         ControlChoiceRow(
             R.string.settings_swipe_right, null, swipeActions,
-            manager.cardSwipeRight(), "settings-row-swipe-right",
-        ) { manager.setCardSwipeRight(it) }
+            subsRight, "settings-row-swipe-right",
+        ) { manager.setCardSwipeRight(it); subsRight = it }
+        if (subsRight == SwipeCardAction.PLAYLIST.ordinal) {
+            SwipePlaylistTargetRow(manager, SwipePlaylistSlot.SUBS_RIGHT,
+                R.string.settings_swipe_right, swipeRefresh) { swipeRefresh++ }
+        }
         ControlChoiceRow(
             R.string.settings_swipe_left, null, swipeActions,
-            manager.cardSwipeLeft(), "settings-row-swipe-left",
-        ) { manager.setCardSwipeLeft(it) }
+            subsLeft, "settings-row-swipe-left",
+        ) { manager.setCardSwipeLeft(it); subsLeft = it }
+        if (subsLeft == SwipeCardAction.PLAYLIST.ordinal) {
+            SwipePlaylistTargetRow(manager, SwipePlaylistSlot.SUBS_LEFT,
+                R.string.settings_swipe_left, swipeRefresh) { swipeRefresh++ }
+        }
     }
     // mod.70: Home swipe has its own toggle and its own action per
-    // direction, independent of Subscriptions above.
+    // direction, independent of Subscriptions above. It stays OFF
+    // by default until Ahmad turns it on (mod.71 keeps that).
     SettingsToggle(
         stringResource(R.string.settings_swipe_home),
         stringResource(R.string.settings_swipe_home_summary),
@@ -129,12 +158,26 @@ internal fun Mod65ControlExtras(
     if (preferences[PreferenceKeys.HOME_CARD_SWIPE_ENABLED] == true && manager != null) {
         ControlChoiceRow(
             R.string.settings_swipe_home_right, null, swipeActions,
-            manager.homeCardSwipeRight(), "settings-row-swipe-home-right",
-        ) { manager.setHomeCardSwipeRight(it) }
+            homeRight, "settings-row-swipe-home-right",
+        ) { manager.setHomeCardSwipeRight(it); homeRight = it }
+        if (homeRight == SwipeCardAction.PLAYLIST.ordinal) {
+            SwipePlaylistTargetRow(manager, SwipePlaylistSlot.HOME_RIGHT,
+                R.string.settings_swipe_home_right, swipeRefresh) { swipeRefresh++ }
+        }
         ControlChoiceRow(
             R.string.settings_swipe_home_left, null, swipeActions,
-            manager.homeCardSwipeLeft(), "settings-row-swipe-home-left",
-        ) { manager.setHomeCardSwipeLeft(it) }
+            homeLeft, "settings-row-swipe-home-left",
+        ) { manager.setHomeCardSwipeLeft(it); homeLeft = it }
+        if (homeLeft == SwipeCardAction.PLAYLIST.ordinal) {
+            SwipePlaylistTargetRow(manager, SwipePlaylistSlot.HOME_LEFT,
+                R.string.settings_swipe_home_left, swipeRefresh) { swipeRefresh++ }
+        }
+    }
+    // mod.71: the «التحميل لاحقًا» playlist itself — create it empty
+    // now, or rename it. Shown whether or not a swipe toggle is on,
+    // so it can be set up before any swipe is enabled.
+    if (manager != null) {
+        DownloadLaterRows(manager, swipeRefresh) { swipeRefresh++ }
     }
 
     // --- 47: start screen ---
@@ -170,6 +213,323 @@ internal fun Mod65ControlExtras(
     if (preferences[PreferenceKeys.LAN_SYNC_ENABLED] == true && manager != null) {
         LanSyncRows(manager)
     }
+}
+
+// --- mod.71: swipe playlist rows ---
+
+@Composable
+private fun rememberSavesRepository() = remember {
+    org.koin.core.context.GlobalContext.getOrNull()
+        ?.getOrNull<com.hhst.youtubelite.data.media.ContentRepositories>()?.saves
+}
+
+/**
+ * The «التحميل لاحقًا» playlist: its state, creating it fresh and
+ * empty right now, and renaming it. Without a tap here it is created
+ * empty on the first swipe that needs it.
+ */
+@Composable
+private fun DownloadLaterRows(
+    manager: ExtensionManager,
+    refresh: Int,
+    onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saves = rememberSavesRepository()
+    var renameDialog by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    // Reading refresh keeps these rows current after a create/rename.
+    val title = manager.downloadLaterTitle().also { refresh }
+    val created = manager.downloadLaterPlaylistId().isNotBlank()
+    SettingsRow(
+        stringResource(R.string.settings_download_later_title),
+        stringResource(R.string.settings_download_later_summary),
+        value = if (created) {
+            stringResource(R.string.settings_download_later_created, title)
+        } else {
+            stringResource(R.string.settings_download_later_not_created, title)
+        },
+        tag = "settings-row-download-later",
+    )
+    if (!created) {
+        SettingsRow(
+            stringResource(R.string.settings_download_later_create),
+            null,
+            tag = "settings-row-download-later-create",
+            onClick = {
+                if (!busy && saves != null) {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val name = SwipePlaylistRunner
+                                .createDownloadLaterNow(manager, saves)
+                            Toast.makeText(context,
+                                context.getString(
+                                    R.string.settings_playlist_created_toast, name),
+                                Toast.LENGTH_SHORT).show()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            Toast.makeText(context,
+                                R.string.settings_playlist_create_failed_toast,
+                                Toast.LENGTH_LONG).show()
+                        } finally {
+                            busy = false
+                            onChanged()
+                        }
+                    }
+                }
+            },
+        )
+    }
+    SettingsRow(
+        stringResource(R.string.settings_download_later_rename),
+        null,
+        value = title,
+        tag = "settings-row-download-later-rename",
+        onClick = { renameDialog = true },
+    )
+    if (renameDialog) {
+        PlaylistNameDialog(
+            titleRes = R.string.settings_download_later_rename,
+            initial = title,
+            confirmRes = R.string.settings_playlist_save_button,
+            onDismiss = { renameDialog = false },
+        ) { name ->
+            renameDialog = false
+            if (saves == null) {
+                manager.setDownloadLaterTitle(name)
+                onChanged()
+            } else if (!busy) {
+                busy = true
+                scope.launch {
+                    try {
+                        val renamed = SwipePlaylistRunner
+                            .renameDownloadLater(manager, saves, name)
+                        Toast.makeText(context,
+                            context.getString(
+                                R.string.settings_playlist_renamed_toast, renamed),
+                            Toast.LENGTH_SHORT).show()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(context,
+                            R.string.settings_playlist_rename_failed_toast,
+                            Toast.LENGTH_LONG).show()
+                    } finally {
+                        busy = false
+                        onChanged()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One direction's playlist: the shared «التحميل لاحقًا», an existing
+ * playlist picked from the account (or this device when signed out),
+ * or a brand-new one named here and created empty right away — and
+ * if that creation fails, named and created on the first swipe.
+ */
+@Composable
+private fun SwipePlaylistTargetRow(
+    manager: ExtensionManager,
+    slot: SwipePlaylistSlot,
+    directionTitleRes: Int,
+    refresh: Int,
+    onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saves = rememberSavesRepository()
+    var dialog by remember { mutableStateOf(false) }
+    var newDialog by remember { mutableStateOf(false) }
+    var existing by remember {
+        mutableStateOf<List<com.hhst.youtubelite.saves.domain.SaveChoice>?>(null)
+    }
+    var loadFailed by remember { mutableStateOf(false) }
+    val target = manager.swipePlaylistTarget(slot).also { refresh }
+    SettingsRow(
+        stringResource(R.string.settings_swipe_playlist_for,
+            stringResource(directionTitleRes)),
+        null,
+        value = target.displayTitle(manager.downloadLaterTitle()),
+        tag = "settings-row-swipe-playlist-${slot.key}",
+        onClick = { dialog = true },
+    )
+    if (dialog) {
+        androidx.compose.runtime.LaunchedEffect(slot) {
+            existing = null
+            loadFailed = false
+            existing = try {
+                saves?.playlists().orEmpty()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                loadFailed = true
+                emptyList()
+            }
+        }
+        AppAlertDialog(
+            onDismissRequest = { dialog = false },
+            title = {
+                AppText(stringResource(R.string.settings_playlist_pick_title),
+                    size = 16, line = 22)
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaylistPickRow(
+                        label = manager.downloadLaterTitle(),
+                        selected = target is SwipePlaylistTarget.DownloadLater,
+                    ) {
+                        manager.setSwipePlaylistTarget(slot,
+                            SwipePlaylistTarget.DownloadLater)
+                        dialog = false
+                        onChanged()
+                    }
+                    PlaylistPickRow(
+                        label = stringResource(R.string.settings_playlist_new),
+                        selected = target is SwipePlaylistTarget.PendingNew,
+                    ) {
+                        dialog = false
+                        newDialog = true
+                    }
+                    val choices = existing
+                    when {
+                        choices == null -> AppText(
+                            stringResource(R.string.settings_playlist_loading),
+                            Modifier.padding(vertical = 10.dp),
+                            size = 14, line = 20, color = DesignTokens.Secondary)
+                        loadFailed -> AppText(
+                            stringResource(R.string.settings_playlist_load_failed),
+                            Modifier.padding(vertical = 10.dp),
+                            size = 14, line = 20, color = DesignTokens.Red)
+                        choices.isEmpty() -> AppText(
+                            stringResource(R.string.settings_playlist_none),
+                            Modifier.padding(vertical = 10.dp),
+                            size = 14, line = 20, color = DesignTokens.Secondary)
+                        else -> choices.forEach { choice ->
+                            PlaylistPickRow(
+                                label = choice.title,
+                                selected = target is SwipePlaylistTarget.Existing &&
+                                    target.id == choice.id,
+                            ) {
+                                manager.setSwipePlaylistTarget(slot,
+                                    SwipePlaylistTarget.Existing(choice.id, choice.title))
+                                dialog = false
+                                onChanged()
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                AppTextButton(onClick = { dialog = false }) {
+                    AppText(stringResource(R.string.cancel), size = 14, line = 20)
+                }
+            },
+        )
+    }
+    if (newDialog) {
+        PlaylistNameDialog(
+            titleRes = R.string.settings_playlist_new_title,
+            initial = "",
+            confirmRes = R.string.settings_playlist_create_button,
+            onDismiss = { newDialog = false },
+        ) { name ->
+            newDialog = false
+            if (saves == null) {
+                manager.setSwipePlaylistTarget(slot,
+                    SwipePlaylistTarget.PendingNew(name))
+                onChanged()
+            } else {
+                scope.launch {
+                    try {
+                        val created = SwipePlaylistRunner
+                            .createSlotPlaylistNow(manager, saves, slot, name)
+                        Toast.makeText(context,
+                            context.getString(
+                                R.string.settings_playlist_created_toast, created),
+                            Toast.LENGTH_SHORT).show()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        manager.setSwipePlaylistTarget(slot,
+                            SwipePlaylistTarget.PendingNew(name))
+                        Toast.makeText(context,
+                            R.string.settings_playlist_create_pending_toast,
+                            Toast.LENGTH_LONG).show()
+                    } finally {
+                        onChanged()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPickRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppText(label, Modifier.weight(1f), size = 14, line = 20)
+        if (selected) {
+            AppIcon(AppIcon.Check, color = DesignTokens.Link,
+                modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+/** One text field for a playlist name; empty names never confirm. */
+@Composable
+private fun PlaylistNameDialog(
+    titleRes: Int,
+    initial: String,
+    confirmRes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial) }
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { AppText(stringResource(titleRes), size = 16, line = 22) },
+        text = {
+            Column {
+                AppText(stringResource(R.string.settings_playlist_name_title),
+                    Modifier.padding(bottom = 6.dp),
+                    size = 13, line = 18, color = DesignTokens.Secondary)
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it.take(100) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DesignTokens.Surface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            }
+        },
+        confirmButton = {
+            AppTextButton(onClick = {
+                val clean = name.trim()
+                if (clean.isNotEmpty()) onConfirm(clean)
+            }) {
+                AppText(stringResource(confirmRes), size = 14, line = 20)
+            }
+        },
+        dismissButton = {
+            AppTextButton(onClick = onDismiss) {
+                AppText(stringResource(R.string.cancel), size = 14, line = 20)
+            }
+        },
+    )
 }
 
 // --- 46 rows ---

@@ -223,6 +223,13 @@ object PreferenceKeys {
     const val HOME_CARD_SWIPE_ENABLED = "home_card_swipe_enabled"
     const val HOME_CARD_SWIPE_RIGHT = "home_card_swipe_right"
     const val HOME_CARD_SWIPE_LEFT = "home_card_swipe_left"
+    /** mod.71: swipe action 5 = save to a playlist. The left swipe
+     *  defaults to it (into the fresh «التحميل لاحقًا» playlist)
+     *  instead of Watch Later; a stored Watch-Later left choice is
+     *  moved once, any other stored choice stays. Per-slot playlist
+     *  targets and the download-later id/title are plain strings in
+     *  ExtensionManager (swipe_playlist_<slot>, download_later_*),
+     *  deliberately not boolean toggles here. */
     /** Suggestion 46: app lock with a PIN; boolean toggle, default OFF.
      *  Turning it on requires setting a PIN first (only a salted hash
      *  is stored, never the PIN itself). */

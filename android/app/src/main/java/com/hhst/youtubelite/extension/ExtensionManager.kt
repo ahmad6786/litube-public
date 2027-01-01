@@ -745,21 +745,62 @@ class ExtensionManager(private val store: PrefStore) {
     }
 
     // --- mod.65 fourth (last) approved batch (suggestions 42, 46, 47, 50) ---
-    /** Suggestion 42 swipe actions: 0 none (default), 1 hide, 2 watched,
-     *  3 watch later, 4 download. See SwipeCardAction. */
-    fun cardSwipeRight(): Int = longPref(PreferenceKeys.CARD_SWIPE_RIGHT, 0L, 0..4)
+    /** Suggestion 42 swipe actions: 0 none, 1 hide, 2 watched,
+     *  3 watch later, 4 download, 5 save to playlist (mod.71).
+     *  Right defaults to none; left defaults to the playlist action
+     *  (into «التحميل لاحقًا») instead of Watch Later. The toggles
+     *  themselves stay OFF by default, Home's included. */
+    fun cardSwipeRight(): Int = longPref(PreferenceKeys.CARD_SWIPE_RIGHT, 0L, 0..5)
     fun setCardSwipeRight(action: Int) =
-        setLongPref(PreferenceKeys.CARD_SWIPE_RIGHT, action, 0..4)
-    fun cardSwipeLeft(): Int = longPref(PreferenceKeys.CARD_SWIPE_LEFT, 0L, 0..4)
+        setLongPref(PreferenceKeys.CARD_SWIPE_RIGHT, action, 0..5)
+    fun cardSwipeLeft(): Int = longPref(PreferenceKeys.CARD_SWIPE_LEFT,
+        SwipeCardAction.PLAYLIST.ordinal.toLong(), 0..5)
     fun setCardSwipeLeft(action: Int) =
-        setLongPref(PreferenceKeys.CARD_SWIPE_LEFT, action, 0..4)
+        setLongPref(PreferenceKeys.CARD_SWIPE_LEFT, action, 0..5)
     /** mod.70: Home swipe actions, independent of Subscriptions. */
-    fun homeCardSwipeRight(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, 0L, 0..4)
+    fun homeCardSwipeRight(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, 0L, 0..5)
     fun setHomeCardSwipeRight(action: Int) =
-        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, action, 0..4)
-    fun homeCardSwipeLeft(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT, 0L, 0..4)
+        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_RIGHT, action, 0..5)
+    fun homeCardSwipeLeft(): Int = longPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT,
+        SwipeCardAction.PLAYLIST.ordinal.toLong(), 0..5)
     fun setHomeCardSwipeLeft(action: Int) =
-        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT, action, 0..4)
+        setLongPref(PreferenceKeys.HOME_CARD_SWIPE_LEFT, action, 0..5)
+
+    // --- mod.71: swipe playlists ---
+    /** Where one slot's PLAYLIST swipe saves; default is the shared
+     *  «التحميل لاحقًا» playlist for every slot until changed. */
+    fun swipePlaylistTarget(slot: SwipePlaylistSlot): SwipePlaylistTarget =
+        SwipePlaylistTarget.decode(
+            store.getString(prefKey("swipe_playlist_${slot.key}"), ""))
+    fun setSwipePlaylistTarget(slot: SwipePlaylistSlot, target: SwipePlaylistTarget) {
+        val key = prefKey("swipe_playlist_${slot.key}")
+        val encoded = target.encode()
+        if (store.getString(key, "") == encoded) return
+        store.putString(key, encoded)
+        bumpVersion(); notifyChanged("swipe_playlist_${slot.key}")
+    }
+    /** The «التحميل لاحقًا» playlist's current name (renameable). */
+    fun downloadLaterTitle(): String =
+        store.getString(prefKey("download_later_title"), "")
+            .ifBlank { SwipePlaylistLogic.DOWNLOAD_LATER_DEFAULT_TITLE }
+    fun setDownloadLaterTitle(title: String) {
+        val clean = SwipePlaylistLogic.cleanTitle(title)
+        if (clean.isEmpty()) return
+        val key = prefKey("download_later_title")
+        if (store.getString(key, "") == clean) return
+        store.putString(key, clean)
+        bumpVersion(); notifyChanged("download_later_title")
+    }
+    /** The created «التحميل لاحقًا» playlist id; "" = not created yet,
+     *  so the first need (or Settings) creates it fresh and empty. */
+    fun downloadLaterPlaylistId(): String =
+        store.getString(prefKey("download_later_playlist_id"), "")
+    fun setDownloadLaterPlaylistId(id: String) {
+        val key = prefKey("download_later_playlist_id")
+        if (store.getString(key, "") == id) return
+        store.putString(key, id)
+        bumpVersion(); notifyChanged("download_later_playlist_id")
+    }
     /** Suggestion 46 re-lock idle index: 0 fresh open only (default),
      *  1/2/3/4 = 1/5/15/30 minutes away. See AppLockLogic. */
     fun appLockIdle(): Int = longPref(PreferenceKeys.APP_LOCK_IDLE, 0L, 0..4)
@@ -800,12 +841,37 @@ class ExtensionManager(private val store: PrefStore) {
 
     private fun seedDefaults() {
         migrateGestures()
+        migrateSwipeLeftToPlaylist()
         for ((key, value) in PreferenceKeys.DEFAULTS) {
             val pref = prefKey(key)
             if (!store.contains(pref)) {
                 store.putBool(pref, value)
             }
         }
+    }
+
+    /**
+     * mod.71, once: a left swipe (Subscriptions or Home) that was set
+     * to Watch Later now saves into the fresh «التحميل لاحقًا»
+     * playlist instead. Any other stored choice stays, and choosing
+     * Watch Later again later is respected — the flag stops this
+     * from ever running twice. Nothing is created here; the playlist
+     * is made empty on first need or from Settings.
+     */
+    private fun migrateSwipeLeftToPlaylist() {
+        val flag = prefKey("swipe_left_playlist_migrated_v1")
+        if (store.contains(flag)) return
+        for (key in listOf(PreferenceKeys.CARD_SWIPE_LEFT,
+            PreferenceKeys.HOME_CARD_SWIPE_LEFT)) {
+            val pref = prefKey(key)
+            if (!store.contains(pref)) continue
+            val stored = store.getLong(pref, Long.MIN_VALUE).toInt()
+            val migrated = SwipePlaylistLogic.migratedLeftAction(stored)
+            if (migrated != null && migrated != stored) {
+                store.putLong(pref, migrated.toLong())
+            }
+        }
+        store.putBool(flag, true)
     }
 
     private fun migrateGestures() {
